@@ -232,7 +232,7 @@ def _workOrderDeps() -> dict:
 
 # -- Device use cases -------------------------------------------------------------
 def registerDeviceUseCase() -> RegisterDeviceUseCase:
-    return RegisterDeviceUseCase(**_deviceDeps())
+    return RegisterDeviceUseCase(**_deviceDeps(), codingRepository=equipmentCodingRepository())
 
 
 def updateDeviceUseCase() -> UpdateDeviceUseCase:
@@ -1111,3 +1111,44 @@ def saveShiftAssignmentUseCase() -> SaveShiftAssignmentUseCase:
 
 def deleteCalendarEntryUseCase() -> DeleteCalendarEntryUseCase:
     return DeleteCalendarEntryUseCase(**_workCalendarDeps())
+
+
+# -- Equipment coding standard (کدگذاری تجهیزات) ----------------------------------
+from apps.maintenance.application.useCases.equipmentCodingUseCases import (  # noqa: E402
+    DeleteEquipmentCodeSegmentUseCase,
+    GetEquipmentCodingCatalogueUseCase,
+    SaveEquipmentCodeSegmentUseCase,
+    SeedEquipmentCodingDefaultsUseCase,
+    SuggestEquipmentCodeUseCase,
+)
+from apps.maintenance.infrastructure.repositories.equipmentCodingRepositoryImpl import (  # noqa: E402
+    EquipmentCodingRepositoryDjango,
+)
+
+
+def equipmentCodingRepository() -> EquipmentCodingRepositoryDjango:
+    return EquipmentCodingRepositoryDjango()
+
+
+def _equipmentCodingDeps() -> dict:
+    return {"codingRepository": equipmentCodingRepository(), **_kernelPorts()}
+
+
+def getEquipmentCodingCatalogueUseCase() -> GetEquipmentCodingCatalogueUseCase:
+    return GetEquipmentCodingCatalogueUseCase(**_equipmentCodingDeps())
+
+
+def suggestEquipmentCodeUseCase() -> SuggestEquipmentCodeUseCase:
+    return SuggestEquipmentCodeUseCase(**_equipmentCodingDeps())
+
+
+def saveEquipmentCodeSegmentUseCase() -> SaveEquipmentCodeSegmentUseCase:
+    return SaveEquipmentCodeSegmentUseCase(**_equipmentCodingDeps())
+
+
+def deleteEquipmentCodeSegmentUseCase() -> DeleteEquipmentCodeSegmentUseCase:
+    return DeleteEquipmentCodeSegmentUseCase(**_equipmentCodingDeps())
+
+
+def seedEquipmentCodingDefaultsUseCase() -> SeedEquipmentCodingDefaultsUseCase:
+    return SeedEquipmentCodingDefaultsUseCase(**_equipmentCodingDeps())

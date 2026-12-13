@@ -79,7 +79,7 @@ function TreeRow({ node, depth, expanded, onToggle, onOpenDevice }: TreeRowProps
           {hasChildren ? <Icon name={isOpen ? "chevronDown" : "chevronLeft"} /> : <span />}
         </button>
         <Icon name={isDevice ? "cpu" : "building"} />
-        <span className="asset-tree__code plaintext">{node.code}</span>
+        <span className="asset-tree__code plaintext" dir="ltr">{node.code}</span>
         <span className="asset-tree__name">{node.name}</span>
         {isDevice ? (
           <>

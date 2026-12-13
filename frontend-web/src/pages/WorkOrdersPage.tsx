@@ -10,6 +10,10 @@ import { runtimeConfig } from "../app/configuration/runtimeConfig";
 import { rowsToCsvBlob, triggerDownload } from "../core/files/downloadUtils";
 import { MaintenanceAttachments } from "../features/maintenance/MaintenanceAttachments";
 import { createMaintenanceService } from "../features/maintenance/maintenanceService";
+import {
+  createDemoEquipmentCodingService,
+  createEquipmentCodingService,
+} from "../features/maintenance/equipmentCodingService";
 import { suggestRepairScopeLocally } from "../features/maintenance/repairScopeSuggestion";
 import { reservationsForOrder } from "../features/maintenance/wave2";
 import { closeReservation, listReservations, newId, saveReservation, syncReservationsFromServer } from "../features/maintenance/wave2Store";
@@ -153,6 +157,13 @@ const formatHours = (value: number): string => hoursFormatter.format(value);
 export function WorkOrdersPage(): JSX.Element {
   const { t } = useLocalization();
   const api = useApiClient();
+  const codingService = useMemo(
+    () =>
+      runtimeConfig.demoMode
+        ? createDemoEquipmentCodingService(() => demoDevices.map((device) => device.code))
+        : createEquipmentCodingService(api),
+    [api],
+  );
   const service = useMemo(
     () => createMaintenanceService(api, runtimeConfig.demoMode ? suggestRepairScopeLocally : undefined),
     [api],
@@ -2089,6 +2100,7 @@ export function WorkOrdersPage(): JSX.Element {
       )}
 
       <QuickDeviceModal
+        codingService={codingService}
         open={quickDeviceOpen}
         onClose={() => setQuickDeviceOpen(false)}
         onSave={saveQuickDevice}

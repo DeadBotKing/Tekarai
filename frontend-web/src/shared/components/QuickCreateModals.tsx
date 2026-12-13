@@ -4,6 +4,11 @@ import { Modal } from "./overlays";
 import { Button, SelectInput, TextInput } from "./primitives";
 import { CreatableSelect } from "./CreatableSelect";
 import { mergeOptions } from "../../features/maintenance/optionCatalog";
+import { EquipmentCodeBuilder } from "../../features/maintenance/EquipmentCodeBuilder";
+import type {
+  EquipmentCodingCatalogue,
+  EquipmentCodingService,
+} from "../../features/maintenance/equipmentCodingService";
 import { taxonomyLabel } from "../../core/localization/taxonomyLabel";
 import { useLocalization } from "../../core/localization/localizationContext";
 import {
@@ -89,7 +94,11 @@ export function QuickDeviceModal({
   onClose,
   onSave,
   onCreated,
-}: QuickCreateModalProps<QuickDeviceInput>): JSX.Element {
+  codingService,
+}: QuickCreateModalProps<QuickDeviceInput> & {
+  /** When given, the code is built from the plant coding standard. */
+  codingService?: EquipmentCodingService;
+}): JSX.Element {
   const { t } = useLocalization();
   const { busy, error, setBusy, setError } = useQuickSubmit();
   const [code, setCode] = useState("");
@@ -97,6 +106,19 @@ export function QuickDeviceModal({
   const [location, setLocation] = useState("");
   const [department, setDepartment] = useState<MaintenanceDepartment | "">("");
   const [pmInterval, setPmInterval] = useState("30");
+  const [catalogue, setCatalogue] = useState<EquipmentCodingCatalogue | null>(null);
+
+  useEffect(() => {
+    if (!open || !codingService) return;
+    let alive = true;
+    codingService
+      .getCatalogue()
+      .then((loaded) => alive && setCatalogue(loaded))
+      .catch(() => alive && setCatalogue(null));
+    return () => {
+      alive = false;
+    };
+  }, [open, codingService]);
 
   useEffect(() => {
     if (!open) return;
@@ -139,13 +161,28 @@ export function QuickDeviceModal({
       onClose={onClose}
       footer={modalFooter(onClose, () => void submit(), busy, t("cmms.common.cancel"))}
     >
-      <TextInput
-        label="کد دستگاه"
-        required
-        value={code}
-        onChange={(event) => setCode(event.target.value)}
-        autoFocus
-      />
+      {codingService ? (
+        <EquipmentCodeBuilder
+          service={codingService}
+          catalogue={catalogue}
+          value={code}
+          onChange={(next, selection) => {
+            setCode(next);
+            if (selection.deviceType && selection.unit && !name.trim()) {
+              setName(`${selection.deviceType.name} ${selection.unit.name}`);
+            }
+          }}
+          autoFocus
+        />
+      ) : (
+        <TextInput
+          label="کد دستگاه"
+          required
+          value={code}
+          onChange={(event) => setCode(event.target.value)}
+          autoFocus
+        />
+      )}
       <TextInput
         label="نام دستگاه"
         required

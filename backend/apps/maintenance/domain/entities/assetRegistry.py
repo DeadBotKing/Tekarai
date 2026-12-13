@@ -32,7 +32,18 @@ from apps.maintenance.domain.services.meterReadingRules import (
     TriggerEvaluation,
     evaluatePlanTrigger,
 )
+from apps.maintenance.domain.services.pmScheduleRules import (
+    SCHEDULE_INTERVAL,
+    SCHEDULE_MONTHLY_DATE,
+    anchorDayOf,
+    computeNextDue,
+)
 from apps.maintenance.domain.valueObjects.maintenanceState import FREQUENCY_DAYS
+
+#: Electronic PM form — status of one checklist row (انجام شد / انجام نشد).
+CHECK_DONE = "done"
+CHECK_NOT_DONE = "notDone"
+CHECK_STATUSES = (CHECK_DONE, CHECK_NOT_DONE)
 from apps.maintenance.domain.valueObjects.meterTypes import (
     TRIGGER_CALENDAR,
     TRIGGER_CONDITION,
@@ -146,6 +157,22 @@ class PmPlan:
     lastExecutedMeterValue: Decimal | None = None
     createdAt: datetime | None = None
     updatedAt: datetime | None = None
+    # -- Fixed-date schedule (see ``pmScheduleRules``) ------------------------------
+    scheduleMode: str = SCHEDULE_INTERVAL
+    startOn: date | None = None
+    responsiblePersonnelId: uuid.UUID | None = None
+    lastCycleDueOn: date | None = None
+
+    @property
+    def isFixedDate(self) -> bool:
+        return self.scheduleMode == SCHEDULE_MONTHLY_DATE and not self.isMeterDriven
+
+    @property
+    def anchorDay(self) -> int | None:
+        """Jalali day of month a fixed-date plan falls on."""
+        if not self.isFixedDate:
+            return None
+        return anchorDayOf(self.startOn or self.lastCycleDueOn or self.lastExecutedOn)
 
     @property
     def isMeterDriven(self) -> bool:
@@ -160,13 +187,19 @@ class PmPlan:
         return None if perUnit is None else perUnit * max(1, self.frequencyEvery)
 
     def nextDueOn(self) -> date | None:
-        """Derived next due date — None when never executed or meter-driven."""
-        period = self.periodDays()
-        if period is None or self.lastExecutedOn is None:
-            return None
-        from datetime import timedelta
+        """Derived next due date.
 
-        return self.lastExecutedOn + timedelta(days=period)
+        ``None`` for meter-driven plans, and for a plan that has neither been
+        executed nor been given a start date.
+        """
+        return computeNextDue(
+            scheduleMode=SCHEDULE_MONTHLY_DATE if self.isFixedDate else SCHEDULE_INTERVAL,
+            periodDays=self.periodDays(),
+            frequencyEvery=self.frequencyEvery,
+            startOn=self.startOn,
+            lastExecutedOn=self.lastExecutedOn,
+            lastCycleDueOn=self.lastCycleDueOn if self.isFixedDate else None,
+        )
 
     def meterDueStatus(self, currentValue: Decimal | None = None) -> TriggerEvaluation:
         """Where this plan stands against the meter.
@@ -192,9 +225,15 @@ class PmPlan:
         if self.isMeterDriven:
             return self.meterDueStatus(currentValue).isDue
         due = self.nextDueOn()
+        if due is None:
+            return False
+        if self.isFixedDate:
+            # A fixed-date PM is *planned* for its day: it is due today and
+            # only overdue once that day has passed without an execution.
+            return asOf > due
         # Due today counts as overdue: the period has been fully consumed and
         # the job has not been done, which is what the schedule feed reports.
-        return bool(due is not None and asOf >= due)
+        return asOf >= due
 
 
 @dataclass(frozen=True)
@@ -219,6 +258,19 @@ class PmExecution:
     #: cycle and would stay permanently due after its first execution.
     meterValue: Decimal | None = None
     createdAt: datetime | None = None
+    #: Electronic-form rows: ({"item", "status", "note"}, ...).
+    checklistResults: tuple[dict, ...] = ()
+    performedByPersonnelId: uuid.UUID | None = None
+    startTime: str = ""
+    endTime: str = ""
+
+    @property
+    def doneCount(self) -> int:
+        return sum(1 for row in self.checklistResults if row.get("status") == CHECK_DONE)
+
+    @property
+    def notDoneCount(self) -> int:
+        return sum(1 for row in self.checklistResults if row.get("status") == CHECK_NOT_DONE)
 
 
 @dataclass(frozen=True)

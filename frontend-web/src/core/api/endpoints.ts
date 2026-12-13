@@ -64,6 +64,11 @@ export const apiEndpoints = {
     deviceReport: (id: string) => `maintenance/devices/${id}/report`,
     deviceTimeline: (id: string) => `maintenance/devices/${id}/timeline`,
     // -- Phase 26: equipment registry ---------------------------------------
+    equipmentCoding: "maintenance/equipment-coding",
+    equipmentCodeSuggest: "maintenance/equipment-coding/suggest",
+    equipmentCodingSeed: "maintenance/equipment-coding/seed-defaults",
+    equipmentCodeSegments: "maintenance/equipment-coding/segments",
+    equipmentCodeSegment: (id: string) => `maintenance/equipment-coding/segments/${id}`,
     locations: "maintenance/locations",
     location: (id: string) => `maintenance/locations/${id}`,
     personnel: "maintenance/personnel",

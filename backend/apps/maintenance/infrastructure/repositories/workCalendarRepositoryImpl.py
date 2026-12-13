@@ -475,7 +475,6 @@ class WorkCalendarRepositoryDjango:
         The window is widened by the caller, not here: a job due just before
         ``start`` may still roll *into* the window off a holiday.
         """
-        from apps.maintenance.domain.valueObjects.maintenanceState import FREQUENCY_DAYS
         from apps.maintenance.infrastructure.models import DeviceModel, PmPlanModel
 
         # Look a little either side: a job due just outside the window can roll
@@ -492,27 +491,29 @@ class WorkCalendarRepositoryDjango:
 
         jobs: list[dict] = []
         plannedDeviceIds: set[uuid.UUID] = set()
-        plans = PmPlanModel.objects.filter(
-            tenantId=tenantId, deletedAt__isnull=True, active=True
-        ).values(
-            "id",
-            "deviceId",
-            "title",
-            "frequencyEvery",
-            "frequencyUnit",
-            "estimatedMinutes",
-            "lastExecutedOn",
+        from apps.maintenance.infrastructure.repositories.assetRegistryRepositoryImpl import (
+            DeviceRegistryRepositoryDjango,
         )
-        for plan in plans:
+
+        planModels = PmPlanModel.objects.filter(
+            tenantId=tenantId, deletedAt__isnull=True, active=True
+        )
+        for model in planModels:
+            domainPlan = DeviceRegistryRepositoryDjango.toPlan(model)
+            plan = {
+                "deviceId": model.deviceId,
+                "title": model.title,
+                "estimatedMinutes": model.estimatedMinutes,
+            }
             plannedDeviceIds.add(plan["deviceId"])
-            perUnit = FREQUENCY_DAYS.get(plan["frequencyUnit"])
-            if perUnit is None or plan["lastExecutedOn"] is None:
-                # Meter-driven or never executed: it has no calendar date, so
-                # it cannot be placed on a day. The PM calendar lists it
-                # separately as undated; capacity must not invent a date.
+            # Meter-driven, or never executed without a start date: it has no
+            # calendar date, so it cannot be placed on a day. The PM calendar
+            # lists it separately as undated; capacity must not invent a date.
+            # Fixed-date plans («هر ماه روز ۱۰») come from the same rule the
+            # PM calendar uses, so both screens agree on the day.
+            due = domainPlan.nextDueOn()
+            if due is None:
                 continue
-            period = perUnit * max(1, plan["frequencyEvery"])
-            due = plan["lastExecutedOn"] + timedelta(days=period)
             if due < lowerBound or due > upperBound:
                 continue
             device = deviceRows.get(plan["deviceId"], {})

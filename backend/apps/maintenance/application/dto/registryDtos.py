@@ -103,6 +103,13 @@ class PmPlanDto:
     meterStatus: str = ""
     meterDueAtValue: str = ""
     meterRemaining: str = ""
+    # -- Fixed-date schedule & responsible person ---------------------------------
+    scheduleMode: str = "interval"
+    startOn: str = ""
+    #: Jalali day of month of a fixed-date plan (0 for interval plans).
+    dayOfMonth: int = 0
+    responsiblePersonnelId: str = ""
+    lastCycleDueOn: str = ""
 
 
 @dataclass(frozen=True)
@@ -119,6 +126,13 @@ class PmExecutionDto:
     findings: str = ""
     #: Meter value at execution — the baseline the next meter cycle counts from.
     meterValue: str = ""
+    #: Electronic PM form.
+    checklistResults: list[dict] = field(default_factory=list)
+    doneCount: int = 0
+    notDoneCount: int = 0
+    performedByPersonnelId: str = ""
+    startTime: str = ""
+    endTime: str = ""
 
 
 @dataclass(frozen=True)
@@ -432,6 +446,11 @@ def pmPlanDto(plan: PmPlan, asOf) -> PmPlanDto:  # noqa: ANN001 — date
         meterStatus=evaluation.status if plan.isMeterDriven else "",
         meterDueAtValue=_decimalText(evaluation.dueAtValue) if plan.isMeterDriven else "",
         meterRemaining=_decimalText(evaluation.remaining) if plan.isMeterDriven else "",
+        scheduleMode=plan.scheduleMode,
+        startOn=plan.startOn.isoformat() if plan.startOn else "",
+        dayOfMonth=plan.anchorDay or 0,
+        responsiblePersonnelId=str(plan.responsiblePersonnelId) if plan.responsiblePersonnelId else "",
+        lastCycleDueOn=plan.lastCycleDueOn.isoformat() if plan.lastCycleDueOn else "",
     )
 
 
@@ -448,6 +467,12 @@ def pmExecutionDto(run: PmExecution) -> PmExecutionDto:
         durationMinutes=run.durationMinutes,
         findings=run.findings,
         meterValue=_decimalText(run.meterValue),
+        checklistResults=[dict(row) for row in run.checklistResults],
+        doneCount=run.doneCount,
+        notDoneCount=run.notDoneCount,
+        performedByPersonnelId=str(run.performedByPersonnelId) if run.performedByPersonnelId else "",
+        startTime=run.startTime,
+        endTime=run.endTime,
     )
 
 
@@ -573,7 +598,7 @@ class PmScheduleItemDto:
     """One cell of the PM calendar — a plan row or a legacy device-PM row."""
 
     id: str
-    source: str  # "plan" | "device"
+    source: str  # "plan" | "device" | "execution"
     planId: str = ""
     deviceId: str = ""
     deviceCode: str = ""
@@ -585,3 +610,16 @@ class PmScheduleItemDto:
     periodDays: int = 0
     dueOn: str = ""  # empty → never executed / unscheduled
     overdue: bool = False
+    #: planned | today | overdue | done | undated
+    status: str = ""
+    #: True for a future repeat projected from the plan's rule (not the
+    #: current cycle); it cannot be overdue and has no execution yet.
+    projected: bool = False
+    scheduleMode: str = ""
+    dayOfMonth: int = 0
+    #: Execution rows (source="execution"): who did it and the form summary.
+    executionId: str = ""
+    performedByName: str = ""
+    onTime: bool = True
+    doneCount: int = 0
+    notDoneCount: int = 0

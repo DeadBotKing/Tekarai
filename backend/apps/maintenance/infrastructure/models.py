@@ -548,6 +548,19 @@ class PmPlanModel(models.Model):
     updatedAt = models.DateTimeField(null=True, blank=True)
     deletedAt = models.DateTimeField(null=True, blank=True)
 
+    # -- Fixed-date schedule & responsible person (migration 0026) ---------------
+    # ``interval`` = N days after the last run; ``monthlyDate`` = the same
+    # Jalali day every N months, anchored on ``startOn``.
+    scheduleMode = models.CharField(max_length=16, default="interval")
+    #: First due date of a plan that has never been executed (and the anchor
+    #: day of a ``monthlyDate`` plan).
+    startOn = models.DateField(null=True, blank=True)
+    #: The person (پرسنل نت) who performs this PM; ``responsibleName`` keeps
+    #: the display name so lists need no join.
+    responsiblePersonnelId = models.UUIDField(null=True, blank=True, db_index=True)
+    #: Scheduled date of the last cycle closed by an execution (fixed-date plans).
+    lastCycleDueOn = models.DateField(null=True, blank=True)
+
     # -- Meter / condition trigger ------------------------------------------------
     # These columns were added to the database by migration 0012 but were never
     # declared here, so every INSERT omitted them and the NOT NULL column
@@ -632,6 +645,13 @@ class PmExecutionModel(models.Model):
     # way ``performedOn`` resets a calendar plan's.
     meterValue = models.DecimalField(blank=True, null=True, decimal_places=3, max_digits=18)
     createdAt = models.DateTimeField(db_index=True)
+    # -- Electronic PM form (migration 0026) ---------------------------------------
+    #: One row per checklist item: {"item", "status": done|notDone|"", "note"}.
+    checklistResults = models.JSONField(default=list, blank=True)
+    performedByPersonnelId = models.UUIDField(null=True, blank=True, db_index=True)
+    #: Clock times as written on the form ("08:30").
+    startTime = models.CharField(max_length=5, blank=True, default="")
+    endTime = models.CharField(max_length=5, blank=True, default="")
 
     class Meta:
         db_table = "PmExecution"
@@ -1416,3 +1436,42 @@ class PerformanceResultModel(models.Model):
 
     def __str__(self) -> str:
         return f"{self.personnelId}: {self.finalScore}"
+
+
+class EquipmentCodeSegmentModel(models.Model):
+    """One entry of the equipment-coding catalogue (کدگذاری تجهیزات).
+
+    ``segment`` says which part of the tag the entry fills — ``unit`` (two
+    letters, «VI = ویال») or ``deviceType`` (four letters, «FILL = فیلینگ»).
+    The numeric parts of the tag (building, line, counter) need no catalogue.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    tenantId = models.UUIDField(db_index=True)
+    segment = models.CharField(max_length=16)
+    code = models.CharField(max_length=8)
+    name = models.CharField(max_length=160)
+    groupName = models.CharField(max_length=120, blank=True, default="")
+    sortOrder = models.IntegerField(default=0)
+    createdAt = models.DateTimeField(db_index=True)
+    updatedAt = models.DateTimeField(null=True, blank=True)
+    deletedAt = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = "EquipmentCodeSegment"
+        ordering = ["segment", "sortOrder", "code"]
+        indexes = [models.Index(fields=["tenantId", "segment"])]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["tenantId", "segment", "code"],
+                condition=models.Q(deletedAt__isnull=True),
+                name="uq_equipment_code_segment",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(segment__in=["unit", "deviceType"]),
+                name="ck_equipment_code_segment_kind",
+            ),
+        ]
+
+    def __str__(self) -> str:  # pragma: no cover — debug helper
+        return f"{self.segment}:{self.code}:{self.name}"

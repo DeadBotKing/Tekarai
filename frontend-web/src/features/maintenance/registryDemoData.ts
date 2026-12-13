@@ -908,7 +908,7 @@ const asFleet = (): FleetAnalytics => {
   };
 };
 
-type PmScheduleQuery = { fromDate?: string; toDate?: string; discipline?: string };
+type PmScheduleQuery = { fromDate?: string; toDate?: string; discipline?: string; include?: string };
 
 /** Shared demo implementation of /pm-schedule (used by both list + CSV export). */
 const demoGetPmSchedule = (query: PmScheduleQuery = {}) => {
@@ -928,6 +928,7 @@ const demoGetPmSchedule = (query: PmScheduleQuery = {}) => {
   const start = query.fromDate || today;
   const end = query.toDate || addDays(today, 60);
   const discipline = query.discipline ?? "";
+  const includeExecutions = String(query.include ?? "").split(",").includes("executions");
 
   const items: PmScheduleItem[] = [];
   const plannedDeviceIds = new Set<string>();
@@ -938,7 +939,7 @@ const demoGetPmSchedule = (query: PmScheduleQuery = {}) => {
       plannedDeviceIds.add(profile.device.id);
       const due = plan.lastExecutedOn && plan.periodDays > 0
         ? addDays(plan.lastExecutedOn, plan.periodDays)
-        : "";
+        : plan.startOn || "";
       const overdue = Boolean(due) && today > due;
       if (due && !overdue && !(start <= due && due <= end)) continue;
       if (discipline && plan.discipline !== discipline) continue;
@@ -956,7 +957,38 @@ const demoGetPmSchedule = (query: PmScheduleQuery = {}) => {
         periodDays: plan.periodDays,
         dueOn: due,
         overdue,
+        status: overdue ? "overdue" : due ? (due === today ? "today" : "planned") : "undated",
+        scheduleMode: plan.scheduleMode,
+        dayOfMonth: plan.dayOfMonth,
       });
+    }
+    if (includeExecutions) {
+      for (const execution of profile.pmExecutions) {
+        if (!(start <= execution.performedOn && execution.performedOn <= end)) continue;
+        if (discipline && execution.discipline !== discipline) continue;
+        const plan = profile.pmPlans.find((item) => item.id === execution.planId);
+        items.push({
+          id: `exec-${execution.id}`,
+          source: "execution",
+          planId: execution.planId,
+          deviceId: profile.device.id,
+          deviceCode: profile.device.code,
+          deviceName: profile.device.name,
+          title: plan?.title ?? "",
+          discipline: execution.discipline,
+          responsibleName: plan?.responsibleName ?? "",
+          estimatedMinutes: execution.durationMinutes,
+          periodDays: plan?.periodDays ?? 0,
+          dueOn: execution.performedOn,
+          overdue: false,
+          status: "done",
+          executionId: execution.id,
+          performedByName: execution.performedByName,
+          onTime: execution.onTime,
+          doneCount: execution.doneCount ?? 0,
+          notDoneCount: execution.notDoneCount ?? 0,
+        });
+      }
     }
   }
   for (const profile of profiles) {
@@ -1403,9 +1435,13 @@ export const createDemoRegistryService = (): RegistryService => ({
       estimatedMinutes: input.estimatedMinutes ?? 0,
       responsibleName: input.responsibleName ?? "",
       lastExecutedOn: "",
-      nextDueOn: "",
+      nextDueOn: input.startOn ?? "",
       overdue: false,
       active: input.active ?? true,
+      scheduleMode: input.scheduleMode ?? "interval",
+      startOn: input.startOn ?? "",
+      dayOfMonth: 0,
+      responsiblePersonnelId: input.responsiblePersonnelId ?? "",
     };
     store.profiles[deviceId] = { ...profile, pmPlans: [...profile.pmPlans, plan] };
     return clone(plan);
@@ -1426,6 +1462,9 @@ export const createDemoRegistryService = (): RegistryService => ({
           estimatedMinutes: input.estimatedMinutes ?? 0,
           responsibleName: input.responsibleName ?? "",
           active: input.active ?? true,
+          scheduleMode: input.scheduleMode ?? plan.scheduleMode ?? "interval",
+          startOn: input.startOn ?? plan.startOn ?? "",
+          responsiblePersonnelId: input.responsiblePersonnelId ?? plan.responsiblePersonnelId ?? "",
         };
         return result;
       });
@@ -1459,6 +1498,12 @@ export const createDemoRegistryService = (): RegistryService => ({
         performedByName: input.performedByName ?? "",
         durationMinutes: input.durationMinutes ?? 0,
         findings: input.findings ?? "",
+        checklistResults: input.checklistResults ?? [],
+        doneCount: (input.checklistResults ?? []).filter((row) => row.status === "done").length,
+        notDoneCount: (input.checklistResults ?? []).filter((row) => row.status === "notDone").length,
+        performedByPersonnelId: input.performedByPersonnelId ?? "",
+        startTime: input.startTime ?? "",
+        endTime: input.endTime ?? "",
       };
       store.profiles[deviceId] = {
         ...profile,

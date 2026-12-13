@@ -30,6 +30,10 @@ from apps.maintenance.application.useCases.registryUseCases import (
 )
 from apps.maintenance.domain.entities.device import Device
 from apps.maintenance.domain.repositories.maintenanceRepositories import DeviceFilters
+from apps.maintenance.domain.services.pmScheduleRules import (
+    SCHEDULE_MONTHLY_DATE,
+    projectOccurrences,
+)
 
 # Window shape: the calendar page always passes fromDate/toDate explicitly;
 # these defaults only guard direct API callers.
@@ -42,6 +46,10 @@ class GetPmScheduleQuery:
     fromDate: str = ""
     toDate: str = ""
     discipline: str = ""
+    #: Opt-in extras for the calendar grid: future repeats of each plan's rule
+    #: and the executions recorded in the window (who did it).
+    includeProjected: bool = False
+    includeExecutions: bool = False
 
 
 class GetPmScheduleUseCase(RegistryUseCaseBase):
@@ -83,24 +91,94 @@ class GetPmScheduleUseCase(RegistryUseCaseBase):
             device = deviceById.get(plan.deviceId)
             due = plan.nextDueOn()
             overdue = plan.isOverdue(asOf)
-            # In-window, overdue-anytime, or undated (due=None) — else omit.
-            if due is not None and not overdue and not (startDay <= due <= endDay):
+            common = {
+                "source": "plan",
+                "planId": str(plan.id),
+                "deviceId": str(plan.deviceId),
+                "deviceCode": device.code if device is not None else "",
+                "deviceName": device.name if device is not None else "",
+                "title": plan.title,
+                "discipline": plan.discipline,
+                "responsibleName": plan.responsibleName,
+                "estimatedMinutes": plan.estimatedMinutes,
+                "periodDays": plan.periodDays() or 0,
+                "scheduleMode": plan.scheduleMode if plan.isFixedDate else "interval",
+                "dayOfMonth": plan.anchorDay or 0,
+            }
+            if due is None:
+                # Never executed and no start date (or meter-driven): undated.
+                items.append(PmScheduleItemDto(id=str(plan.id), status="undated", **common))
                 continue
+            # The current cycle — overdue ones are listed whatever the window.
+            if overdue or startDay <= due <= endDay:
+                items.append(
+                    PmScheduleItemDto(
+                        id=str(plan.id),
+                        dueOn=due.isoformat(),
+                        overdue=overdue,
+                        status=_status(due, asOf, overdue),
+                        **common,
+                    )
+                )
+            # Later repeats of the rule, so a future month is not empty just
+            # because its PM has not become "next" yet.
+            period = plan.periodDays() or 0
+            if not query.includeProjected or period <= 0:
+                continue
+            following = projectOccurrences(
+                firstDue=due,
+                scheduleMode=SCHEDULE_MONTHLY_DATE if plan.isFixedDate else "interval",
+                periodDays=period,
+                frequencyEvery=plan.frequencyEvery,
+                anchorDay=plan.anchorDay,
+                windowStart=startDay,
+                windowEnd=endDay,
+            )
+            for occurrence in following:
+                if occurrence == due:
+                    continue
+                items.append(
+                    PmScheduleItemDto(
+                        id=f"{plan.id}:{occurrence.isoformat()}",
+                        dueOn=occurrence.isoformat(),
+                        projected=True,
+                        status=_status(occurrence, asOf, False),
+                        **common,
+                    )
+                )
+
+        # Executions recorded in the window — the "who did it" side of the
+        # calendar (performer, done / not-done counts from the e-form).
+        planById = {plan.id: plan for plan in plans}
+        executions = (
+            self.registryRepository.listExecutions(tenantId, fromDate=startDay, toDate=endDay)
+            if query.includeExecutions
+            else []
+        )
+        for run in executions:
+            if discipline and run.discipline != discipline:
+                continue
+            plan = planById.get(run.planId)
+            device = deviceById.get(run.deviceId)
             items.append(
                 PmScheduleItemDto(
-                    id=str(plan.id),
-                    source="plan",
-                    planId=str(plan.id),
-                    deviceId=str(plan.deviceId),
+                    id=f"execution-{run.id}",
+                    source="execution",
+                    planId=str(run.planId),
+                    deviceId=str(run.deviceId),
                     deviceCode=device.code if device is not None else "",
                     deviceName=device.name if device is not None else "",
-                    title=plan.title,
-                    discipline=plan.discipline,
-                    responsibleName=plan.responsibleName,
-                    estimatedMinutes=plan.estimatedMinutes,
-                    periodDays=plan.periodDays() or 0,
-                    dueOn=due.isoformat() if due else "",
-                    overdue=overdue,
+                    title=plan.title if plan is not None else "PM",
+                    discipline=run.discipline,
+                    responsibleName=plan.responsibleName if plan is not None else "",
+                    estimatedMinutes=run.durationMinutes,
+                    dueOn=run.performedOn.isoformat(),
+                    status="done",
+                    executionId=str(run.id),
+                    performedByName=run.performedByName,
+                    onTime=run.onTime,
+                    doneCount=run.doneCount,
+                    notDoneCount=run.notDoneCount,
                 )
             )
 
@@ -131,8 +209,17 @@ class GetPmScheduleUseCase(RegistryUseCaseBase):
                     periodDays=interval,
                     dueOn=due.isoformat() if isinstance(due, date) else "",
                     overdue=overdue,
+                    status=_status(due, asOf, overdue),
                 )
             )
 
         items.sort(key=lambda item: (0 if item.overdue else 1, item.dueOn or "9999-99-99"))
         return items
+
+
+def _status(due: date, asOf: date, overdue: bool) -> str:
+    if overdue:
+        return "overdue"
+    if due == asOf:
+        return "today"
+    return "planned"

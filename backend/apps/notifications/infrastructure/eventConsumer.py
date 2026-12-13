@@ -225,6 +225,35 @@ DEFAULT_EVENT_ROUTES: dict[str, dict[str, Any]] = {
         "fallbackRecipientSpec": {"type": "TENANT_ADMIN"},
         "sourceType": "PROCUREMENT",
     },
+    # -- PM plan reminders (pmPlanReminders scan) — IN-APP ONLY ---------------
+    # Recipients (the plan's responsible person + maintenance managers, with an
+    # admin fallback) and the wording are resolved at the source and carried
+    # on the payload. ``channels`` pins delivery to the in-site bell: these
+    # reminders must never go out as SMS or e-mail.
+    "pmPlanDueSoon": {
+        "notificationType": "maintenance.pmPlanDueSoon",
+        "category": "MAINTENANCE",
+        "priority": "HIGH",
+        "templateKey": "maintenance.pmPlanDueSoon",
+        "title": "$payload.title",
+        "body": "$payload.body",
+        "recipientSpec": {"type": "USER", "value": "$payload.recipientIds"},
+        "fallbackRecipientSpec": {"type": "TENANT_ADMIN"},
+        "sourceType": "MAINTENANCE",
+        "channels": ["IN_APP"],
+    },
+    "pmPlanOverdue": {
+        "notificationType": "maintenance.pmPlanOverdue",
+        "category": "MAINTENANCE",
+        "priority": "URGENT",
+        "templateKey": "maintenance.pmPlanOverdue",
+        "title": "$payload.title",
+        "body": "$payload.body",
+        "recipientSpec": {"type": "USER", "value": "$payload.recipientIds"},
+        "fallbackRecipientSpec": {"type": "TENANT_ADMIN"},
+        "sourceType": "MAINTENANCE",
+        "channels": ["IN_APP"],
+    },
     "devicePmOverdue": {
         "notificationType": "maintenance.pmOverdue",
         "category": "MAINTENANCE",
@@ -292,8 +321,11 @@ def makeNotificationHandler(route: dict[str, Any]) -> Callable[[DomainEvent], No
             notificationType=route["notificationType"],
             category=route["category"],
             priority=route.get("priority", "NORMAL"),
-            title=route.get("title", route["notificationType"]),
-            body=route.get("body", ""),
+            title=str(
+                _resolveToken(route.get("title", route["notificationType"]), payload)
+                or route["notificationType"]
+            ),
+            body=str(_resolveToken(route.get("body", ""), payload) or ""),
             sourceType=route.get("sourceType", event.name),
             sourceId=str(
                 payload.get("sourceId")
@@ -312,6 +344,8 @@ def makeNotificationHandler(route: dict[str, Any]) -> Callable[[DomainEvent], No
                     for key, value in payload.items()
                     if isinstance(value, (str, int, float, bool))
                 },
+                # A route may pin its delivery channels (e.g. in-app only).
+                **({"channelsOverride": list(route["channels"])} if route.get("channels") else {}),
             },
             templateKey=route.get("templateKey", ""),
             correlationId=event.correlationId,

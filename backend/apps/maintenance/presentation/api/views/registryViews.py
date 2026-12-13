@@ -60,6 +60,19 @@ def asDict(dto: Any) -> dict[str, Any]:
     return dataclasses.asdict(dto)
 
 
+def _nudgePmReminders() -> None:
+    """Hourly-throttled in-site PM reminder scan, piggy-backing on PM screens."""
+    try:
+        from apps.maintenance.application.services.pmPlanReminders import (
+            maybeScanPmPlanReminders,
+        )
+        from apps.maintenance.application.services.tenantResolver import resolveTenantId
+
+        maybeScanPmPlanReminders(resolveTenantId(""))
+    except Exception:  # noqa: BLE001,S110 — never let a reminder break the page
+        pass
+
+
 def _triggerFields(data: dict[str, Any]) -> dict[str, str]:
     """PM trigger fields, shared by the create and update call sites."""
     return {
@@ -90,11 +103,19 @@ class PmScheduleView(RegistryView):
     """
 
     def get(self, request: Request) -> Response | HttpResponse:
+        _nudgePmReminders()
+        include = {
+            part.strip()
+            for part in str(request.query_params.get("include", "")).split(",")
+            if part.strip()
+        }
         items = container.getPmScheduleUseCase().execute(
             GetPmScheduleQuery(
                 fromDate=str(request.query_params.get("fromDate", "")).strip(),
                 toDate=str(request.query_params.get("toDate", "")).strip(),
                 discipline=str(request.query_params.get("discipline", "")).strip(),
+                includeProjected="projected" in include,
+                includeExecutions="executions" in include,
             )
         )
         exportFormat = str(request.query_params.get("export", "")).strip().lower()
@@ -294,6 +315,9 @@ class DevicePmPlanListView(IdempotencyMixin, RegistryView):
                 estimatedMinutes=int(data["estimatedMinutes"]),
                 responsibleName=str(data["responsibleName"]),
                 active=bool(data["active"]),
+                scheduleMode=str(data.get("scheduleMode", "interval")),
+                startOn=str(data.get("startOn", "")).strip(),
+                responsiblePersonnelId=str(data.get("responsiblePersonnelId", "")).strip(),
                 **_triggerFields(data),
             )
         )
@@ -317,6 +341,9 @@ class PmPlanDetailView(RegistryView):
                 estimatedMinutes=int(data["estimatedMinutes"]),
                 responsibleName=str(data["responsibleName"]),
                 active=bool(data["active"]),
+                scheduleMode=str(data.get("scheduleMode", "interval")),
+                startOn=str(data.get("startOn", "")).strip(),
+                responsiblePersonnelId=str(data.get("responsiblePersonnelId", "")).strip(),
                 **_triggerFields(data),
             )
         )
@@ -340,6 +367,10 @@ class PmPlanExecutionView(IdempotencyMixin, RegistryView):
                 durationMinutes=int(data["durationMinutes"]),
                 findings=str(data["findings"]),
                 meterValue=str(data["meterValue"]),
+                checklistResults=tuple(dict(row) for row in data.get("checklistResults", [])),
+                performedByPersonnelId=str(data.get("performedByPersonnelId", "")).strip(),
+                startTime=str(data.get("startTime", "")).strip(),
+                endTime=str(data.get("endTime", "")).strip(),
             )
         )
         return Response(successEnvelope(asDict(dto)), status=201)

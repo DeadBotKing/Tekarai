@@ -131,12 +131,19 @@ def _pmScheduleRow(item) -> list[object]:  # noqa: ANN001 — PmScheduleItemDto
         f"{item.deviceCode} — {item.deviceName}".strip(" —"),
         item.title,
         L.departmentLabel(item.discipline),
-        item.responsibleName,
+        getattr(item, "performedByName", "") or item.responsibleName,
         item.estimatedMinutes or "—",
         item.periodDays or "—",
         item.dueOn or "بدون تاریخ",
-        "عقب‌افتاده" if item.overdue else "در برنامه",
+        _pmScheduleStatus(item),
     ]
+
+
+def _pmScheduleStatus(item) -> str:  # noqa: ANN001 — PmScheduleItemDto
+    if getattr(item, "source", "") == "execution":
+        notDone = getattr(item, "notDoneCount", 0)
+        return f"انجام شد ({notDone} مورد انجام نشد)" if notDone else "انجام شد"
+    return "عقب‌افتاده" if item.overdue else "در برنامه"
 
 
 def buildPmScheduleExport(items: list, kind: str) -> bytes:  # noqa: ANN001

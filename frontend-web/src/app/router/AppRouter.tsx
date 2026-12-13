@@ -49,6 +49,10 @@ const EquipmentRegistryPage = named(
   "EquipmentRegistryPage",
 );
 const DeviceProfilePage = named(() => import("../../pages/DeviceProfilePage"), "DeviceProfilePage");
+const EquipmentCodingPage = named(
+  () => import("../../pages/EquipmentCodingPage"),
+  "EquipmentCodingPage",
+);
 const MaintenanceLocationsPage = named(
   () => import("../../pages/MaintenanceLocationsPage"),
   "MaintenanceLocationsPage",
@@ -138,6 +142,7 @@ export function AppRouter(): JSX.Element {
         <Route path="maintenance/registry" element={<EquipmentListRedirect />} />
         <Route path="maintenance/devices/:deviceId/profile" element={<DeviceProfilePage />} />
         <Route path="maintenance/locations" element={<MaintenanceLocationsPage />} />
+        <Route path="maintenance/equipment-coding" element={<EquipmentCodingPage />} />
         <Route path="maintenance/asset-tree" element={<AssetHierarchyPage />} />
         <Route path="maintenance/personnel" element={<MaintenancePersonnelPage />} />
         <Route path="maintenance/fleet" element={<FleetAnalyticsPage />} />

@@ -99,6 +99,20 @@ class SavePmPlanSerializer(serializers.Serializer):
     warningValue = serializers.CharField(required=False, allow_blank=True, default="")
     metricUnit = serializers.CharField(max_length=30, required=False, allow_blank=True, default="")
     sensorKey = serializers.CharField(max_length=120, required=False, allow_blank=True, default="")
+    # -- Fixed-date schedule & responsible person ---------------------------------
+    scheduleMode = serializers.ChoiceField(
+        choices=("interval", "monthlyDate"), required=False, default="interval"
+    )
+    startOn = serializers.CharField(required=False, allow_blank=True, default="")
+    responsiblePersonnelId = serializers.CharField(required=False, allow_blank=True, default="")
+
+
+class ChecklistResultSerializer(serializers.Serializer):
+    item = serializers.CharField(max_length=300)
+    status = serializers.ChoiceField(
+        choices=("done", "notDone", ""), required=False, allow_blank=True, default=""
+    )
+    note = serializers.CharField(max_length=500, required=False, allow_blank=True, default="")
 
 
 class RecordPmExecutionSerializer(serializers.Serializer):
@@ -110,6 +124,10 @@ class RecordPmExecutionSerializer(serializers.Serializer):
     findings = serializers.CharField(required=False, allow_blank=True, default="")
     #: Meter value observed at execution — resets a meter-driven plan's cycle.
     meterValue = serializers.CharField(required=False, allow_blank=True, default="")
+    checklistResults = ChecklistResultSerializer(many=True, required=False, default=list)
+    performedByPersonnelId = serializers.CharField(required=False, allow_blank=True, default="")
+    startTime = serializers.CharField(max_length=5, required=False, allow_blank=True, default="")
+    endTime = serializers.CharField(max_length=5, required=False, allow_blank=True, default="")
 
 
 class SaveBomItemSerializer(serializers.Serializer):

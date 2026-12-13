@@ -37,8 +37,8 @@ function DeviceTreeNodes({ nodes, depth }: { nodes: DeviceTreeNode[]; depth: num
       </div>
     </div>
     {node.devices.map(device => <div key={device.id} style={{ paddingInlineStart: depth * 20 + 24 }}>
-      <PermissionGuard permission={PERMISSIONS.maintenanceDeviceView} fallback={<span>{device.code} — {device.name}</span>}>
-        <Button variant="ghost" icon="cpu" onClick={() => navigate(`/app/maintenance/devices/${device.id}/profile`)}>{device.code} — {device.name}</Button>
+      <PermissionGuard permission={PERMISSIONS.maintenanceDeviceView} fallback={<span><bdi dir="ltr">{device.code}</bdi> — {device.name}</span>}>
+        <Button variant="ghost" icon="cpu" onClick={() => navigate(`/app/maintenance/devices/${device.id}/profile`)}><bdi dir="ltr">{device.code}</bdi> — {device.name}</Button>
       </PermissionGuard>
     </div>)}
     {node.children.length > 0 && <DeviceTreeNodes nodes={node.children} depth={depth + 1} />}

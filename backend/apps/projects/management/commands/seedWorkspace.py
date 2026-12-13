@@ -342,6 +342,7 @@ class Command(BaseCommand):
                 continue
             registerUseCase = registerDeviceUseCase()
             registerUseCase.requiredAction = ""  # first-run seed has no actor yet
+            registerUseCase.codingRepository = None  # demo codes predate the coding standard
             with requestScope(RequestContext(actorId="", tenantId=str(tenantId))):
                 dto = registerUseCase.execute(
                     RegisterDeviceCommand(

@@ -41,6 +41,18 @@ interface JalaliMonth {
 }
 
 const MAX_CHIPS_PER_CELL = 3;
+/** Ask the feed for future repeats of each plan and the executions (who did it). */
+const SCHEDULE_INCLUDE = "projected,executions";
+
+/** The person shown on a chip: the performer of a done PM, else the plan's مجری. */
+const personOf = (item: PmScheduleItem): string =>
+  (item.source === "execution" ? item.performedByName : item.responsibleName) || "";
+
+/** First and last name only, so chips stay readable in a narrow cell. */
+const shortName = (name: string): string => {
+  const parts = name.trim().split(/\s+/);
+  return parts.length > 1 ? `${parts[0]} ${parts[parts.length - 1]}` : name;
+};
 
 /** Map JS weekday (Sun=0..Sat=6) onto the Persian week, which starts Saturday. */
 const persianDayIndex = (date: Date): number => (date.getDay() + 1) % 7;
@@ -94,6 +106,7 @@ export function MaintenancePmCalendarPage(): JSX.Element {
         fromDate: monthStartIso,
         toDate: monthEndIso,
         discipline: disciplineFilter || undefined,
+        include: SCHEDULE_INCLUDE,
       };
       const usedFormat = runtimeConfig.demoMode ? "csv" : format;
       const blob = runtimeConfig.demoMode
@@ -129,6 +142,7 @@ export function MaintenancePmCalendarPage(): JSX.Element {
           fromDate: monthStartIso,
           toDate: monthEndIso,
           discipline: disciplineFilter || undefined,
+          include: SCHEDULE_INCLUDE,
         }),
       );
     } catch {
@@ -174,8 +188,16 @@ export function MaintenancePmCalendarPage(): JSX.Element {
 
   const datedItems = useMemo(() => items.filter((item) => item.dueOn), [items]);
   const undatedItems = useMemo(() => items.filter((item) => !item.dueOn), [items]);
+  const doneItems = useMemo(() => items.filter((item) => item.source === "execution"), [items]);
   const overdueCount = items.filter((item) => item.overdue).length;
-  const upcomingCount = datedItems.filter((item) => !item.overdue).length;
+  const upcomingCount = datedItems.filter((item) => !item.overdue && item.source !== "execution").length;
+  const monthRows = useMemo(
+    () =>
+      datedItems
+        .filter((item) => item.dueOn >= monthStartIso && item.dueOn <= monthEndIso)
+        .sort((a, b) => a.dueOn.localeCompare(b.dueOn) || a.deviceCode.localeCompare(b.deviceCode)),
+    [datedItems, monthStartIso, monthEndIso],
+  );
 
   const itemsByDay = useMemo(() => {
     const grouped = new Map<string, PmScheduleItem[]>();
@@ -199,7 +221,9 @@ export function MaintenancePmCalendarPage(): JSX.Element {
   }, [month.year, month.month, monthLength, monthStartIso]);
 
   const chipClass = (item: PmScheduleItem): string => {
+    if (item.source === "execution") return "pm-cal__event pm-cal__event--done";
     if (item.overdue) return "pm-cal__event pm-cal__event--overdue";
+    if (item.projected) return "pm-cal__event pm-cal__event--projected";
     if (item.dueOn === today) return "pm-cal__event pm-cal__event--today";
     return "pm-cal__event";
   };
@@ -240,6 +264,7 @@ export function MaintenancePmCalendarPage(): JSX.Element {
       <div className="metric-grid">
         <MetricCard detail={metricDetail(items.filter(item => item.overdue), [["title", "برنامه"], ["deviceName", "تجهیز"], ["deviceCode", "کد تجهیز"], ["dueOn", "موعد"], ["responsibleName", "مسئول"]])}  label={t("cmms.pmCal.overdue")} value={overdueCount} icon="warning" tone={overdueCount > 0 ? "amber" : "green"} />
         <MetricCard detail={metricDetail(datedItems.filter(item => !item.overdue), [["title", "برنامه"], ["deviceName", "تجهیز"], ["deviceCode", "کد تجهیز"], ["dueOn", "موعد"], ["responsibleName", "مسئول"]])}  label={t("cmms.pmCal.thisMonth")} value={upcomingCount} icon="calendar" tone="blue" />
+        <MetricCard detail={metricDetail(doneItems, [["title", "برنامه"], ["deviceName", "تجهیز"], ["deviceCode", "کد تجهیز"], ["dueOn", "تاریخ انجام"], ["performedByName", "مجری"]])}  label="انجام‌شده در این ماه" value={doneItems.length} icon="check" tone="green" />
         <MetricCard detail={metricDetail(undatedItems, [["title", "برنامه"], ["deviceName", "تجهیز"], ["deviceCode", "کد تجهیز"], ["dueOn", "موعد"], ["responsibleName", "مسئول"]])}  label={t("cmms.pmCal.undated")} value={undatedItems.length} icon="clock" tone={undatedItems.length > 0 ? "amber" : "green"} />
       </div>
 
@@ -268,6 +293,7 @@ export function MaintenancePmCalendarPage(): JSX.Element {
             <span><b className="pm-cal__dot pm-cal__dot--overdue" /> {t("cmms.pmCal.overdue")}</span>
             <span><b className="pm-cal__dot pm-cal__dot--today" /> {t("cmms.pmCal.today")}</span>
             <span><b className="pm-cal__dot" /> PM پیشِ‌رو</span>
+            <span><b className="pm-cal__dot pm-cal__dot--done" /> انجام‌شده</span>
           </div>
         </div>
 
@@ -321,8 +347,16 @@ export function MaintenancePmCalendarPage(): JSX.Element {
                   )}
                   <div className="pm-cal__events">
                     {dayItems.slice(0, MAX_CHIPS_PER_CELL).map((item) => (
-                      <span key={item.id} className={chipClass(item)} title={`${item.deviceCode} — ${item.title}`}>
-                        {item.deviceCode} · {item.title}
+                      <span
+                        key={item.id}
+                        className={chipClass(item)}
+                        title={`${item.deviceCode} — ${item.title}${personOf(item) ? ` — ${item.source === "execution" ? "انجام‌شده توسط" : "مجری"}: ${personOf(item)}` : ""}`}
+                      >
+                        <bdi dir="ltr" className="pm-cal__event-code">
+                          {item.source === "execution" ? "✔ " : ""}
+                          {item.deviceCode}
+                        </bdi>
+                        {personOf(item) && <span className="pm-cal__event-who">{shortName(personOf(item))}</span>}
                       </span>
                     ))}
                     {overflow > 0 && (
@@ -342,6 +376,57 @@ export function MaintenancePmCalendarPage(): JSX.Element {
         )}
       </Card>
 
+      {!loading && monthRows.length > 0 && (
+        <Card className="content-card" padding="md">
+          <h3 className="pm-cal__undated-title">
+            <Icon name="table" size={17} /> فهرست PM {JALALI_MONTHS[month.month - 1]} ({toPersianDigits(monthRows.length)})
+          </h3>
+          <div className="pm-cal__list-scroll">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>تاریخ</th>
+                <th>دستگاه</th>
+                <th>PM</th>
+                <th>مجری</th>
+                <th>وضعیت</th>
+              </tr>
+            </thead>
+            <tbody>
+              {monthRows.map((item) => (
+                <tr
+                  key={item.id}
+                  className="is-clickable"
+                  onClick={() => navigate(`/app/maintenance/devices/${item.deviceId}/profile?tab=pm`)}
+                >
+                  <td>{formatJalali(item.dueOn, { style: "short" })}</td>
+                  <td>
+                    <strong><bdi dir="ltr">{item.deviceCode}</bdi></strong> <span className="muted-cell">{item.deviceName}</span>
+                  </td>
+                  <td>{item.title}</td>
+                  <td>{personOf(item) || "—"}</td>
+                  <td>
+                    {item.source === "execution" ? (
+                      <Badge tone="success">
+                        انجام‌شده
+                        {(item.notDoneCount ?? 0) > 0 ? ` (${toPersianDigits(item.notDoneCount ?? 0)} مورد انجام نشد)` : ""}
+                      </Badge>
+                    ) : item.overdue ? (
+                      <Badge tone="danger">{t("cmms.pmCal.overdue")}</Badge>
+                    ) : item.dueOn === today ? (
+                      <Badge tone="warning">امروز</Badge>
+                    ) : (
+                      <Badge tone="info">در برنامه</Badge>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          </div>
+        </Card>
+      )}
+
       {undatedItems.length > 0 && (
         <Card className="content-card" padding="md">
           <h3 className="pm-cal__undated-title">
@@ -355,7 +440,7 @@ export function MaintenancePmCalendarPage(): JSX.Element {
                 className="pm-cal__undated-chip"
                 onClick={() => navigate(`/app/maintenance/devices/${item.deviceId}/profile`)}
               >
-                <strong>{item.deviceCode}</strong>
+                <strong><bdi dir="ltr">{item.deviceCode}</bdi></strong>
                 <span>{item.title}</span>
                 <Badge tone="neutral">{taxonomyLabel(t, "cmms.department.", item.discipline)}</Badge>
               </button>
@@ -375,31 +460,50 @@ export function MaintenancePmCalendarPage(): JSX.Element {
         }
       >
         {dayModal?.items.map((item) => (
-          <div key={item.id} className="pm-cal__day-item">
+          <div key={item.id} className={`pm-cal__day-item ${item.source === "execution" ? "pm-cal__day-item--done" : ""}`}>
             <div className="pm-cal__day-item-head">
-              <strong>{item.deviceCode} — {item.deviceName}</strong>
-              {item.overdue ? (
+              <strong><bdi dir="ltr">{item.deviceCode}</bdi> — {item.deviceName}</strong>
+              {item.source === "execution" ? (
+                <Badge tone="success">{item.onTime === false ? "انجام‌شده (با تأخیر)" : "انجام‌شده"}</Badge>
+              ) : item.overdue ? (
                 <Badge tone="danger">{t("cmms.pmCal.overdue")}</Badge>
+              ) : item.projected ? (
+                <Badge tone="neutral">تکرار برنامه</Badge>
               ) : (
                 <Badge tone={item.source === "plan" ? "info" : "neutral"}>
                   {item.source === "plan" ? t("cmms.pmCal.legendPlan") : t("cmms.pmCal.legendDevice")}
                 </Badge>
               )}
             </div>
-            <p>{item.title} · {taxonomyLabel(t, "cmms.department.", item.discipline)}</p>
-            {(item.responsibleName || item.estimatedMinutes > 0) && (
+            <p>
+              {item.title} · {taxonomyLabel(t, "cmms.department.", item.discipline)}
+              {item.scheduleMode === "monthlyDate" && item.dayOfMonth
+                ? ` · هر ماه روز ${toPersianDigits(item.dayOfMonth)}`
+                : ""}
+            </p>
+            {item.source === "execution" ? (
               <p className="pm-cal__day-item-meta">
-                {item.responsibleName && `${t("cmms.pmCal.responsible")}: ${item.responsibleName}`}
+                انجام‌شده توسط: <strong>{item.performedByName || "—"}</strong>
                 {item.estimatedMinutes > 0 && ` · ${toPersianDigits(item.estimatedMinutes)} ${t("cmms.pmCal.minutes")}`}
+                {(item.doneCount ?? 0) + (item.notDoneCount ?? 0) > 0 &&
+                  ` · چک‌لیست: ${toPersianDigits(item.doneCount ?? 0)} انجام شد، ${toPersianDigits(item.notDoneCount ?? 0)} انجام نشد`}
               </p>
+            ) : (
+              (item.responsibleName || item.estimatedMinutes > 0) && (
+                <p className="pm-cal__day-item-meta">
+                  {`${t("cmms.pmCal.responsible")}: `}
+                  <strong>{item.responsibleName || "تعیین نشده"}</strong>
+                  {item.estimatedMinutes > 0 && ` · ${toPersianDigits(item.estimatedMinutes)} ${t("cmms.pmCal.minutes")}`}
+                </p>
+              )
             )}
             <Button
               variant="ghost"
               size="sm"
               icon="arrowRight"
-              onClick={() => navigate(`/app/maintenance/devices/${item.deviceId}/profile`)}
+              onClick={() => navigate(`/app/maintenance/devices/${item.deviceId}/profile?tab=pm`)}
             >
-              {t("cmms.pmCal.openDevice")}
+              {item.source === "execution" || item.projected ? t("cmms.pmCal.openDevice") : "ثبت اجرا / پرونده دستگاه"}
             </Button>
           </div>
         ))}

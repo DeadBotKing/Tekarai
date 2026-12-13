@@ -61,6 +61,12 @@ from apps.maintenance.domain.services.assetHierarchyRules import (
     assertNoCycle,
     resolveChildLevel,
 )
+from apps.maintenance.domain.entities.assetRegistry import CHECK_STATUSES
+from apps.maintenance.domain.services.pmScheduleRules import (
+    SCHEDULE_INTERVAL,
+    SCHEDULE_MONTHLY_DATE,
+    normaliseScheduleMode,
+)
 from apps.maintenance.domain.services.maintenanceAnalytics import (
     computeDeviceAnalytics,
     defaultWindow,
@@ -189,6 +195,10 @@ class SavePmPlanCommand:
     warningValue: str = ""
     metricUnit: str = ""
     sensorKey: str = ""
+    # -- Fixed-date schedule & responsible person ---------------------------------
+    scheduleMode: str = "interval"
+    startOn: str = ""
+    responsiblePersonnelId: str = ""
 
 
 @dataclass(frozen=True)
@@ -206,6 +216,11 @@ class RecordPmExecutionCommand:
     #: Meter value observed at execution. Blank lets the repository read the
     #: bound meter point's current value.
     meterValue: str = ""
+    #: Electronic form rows: ({"item", "status": done|notDone, "note"}, ...).
+    checklistResults: tuple[dict, ...] = ()
+    performedByPersonnelId: str = ""
+    startTime: str = ""
+    endTime: str = ""
 
 
 @dataclass(frozen=True)
@@ -563,7 +578,21 @@ class SavePmPlanUseCase(RegistryUseCaseBase):
         triggerType = resolveTriggerType(command.triggerType, command.frequencyUnit)
         ensureTriggerType(triggerType)
         ensureThresholdOperator(command.thresholdOperator or ">=")
+        if command.startOn and parseDateOrNone(command.startOn) is None:
+            raise ValidationFailedError(
+                "Start date is not a valid date.", fieldErrors={"startOn": "invalid"}
+            )
         if triggerType == TRIGGER_CALENDAR:
+            if (
+                normaliseScheduleMode(command.scheduleMode) == SCHEDULE_MONTHLY_DATE
+                and not command.startOn
+            ):
+                # The start date *is* the day of the month a fixed-date plan
+                # falls on; without it there is nothing to repeat.
+                raise ValidationFailedError(
+                    "A fixed-date plan needs a start date.",
+                    fieldErrors={"startOn": "required"},
+                )
             return
 
         # A meter-driven plan that names no meter can never be evaluated; a
@@ -619,6 +648,20 @@ class SavePmPlanUseCase(RegistryUseCaseBase):
             "metricUnit": command.metricUnit.strip(),
             "sensorKey": normalizeSensorKey(command.sensorKey),
         }
+        scheduleMode = normaliseScheduleMode(command.scheduleMode)
+        if triggerType != TRIGGER_CALENDAR:
+            scheduleMode = SCHEDULE_INTERVAL
+        payload["scheduleMode"] = scheduleMode
+        if scheduleMode == SCHEDULE_MONTHLY_DATE:
+            # "Every N months on day D": the unit is months by definition.
+            payload["frequencyUnit"] = "month"
+        payload["startOn"] = parseDateOrNone(command.startOn)
+        responsible = _resolvePersonnel(
+            self, tenantId, command.responsiblePersonnelId, "responsiblePersonnelId"
+        )
+        payload["responsiblePersonnelId"] = responsible.id if responsible else None
+        if responsible is not None and not command.responsibleName.strip():
+            payload["responsibleName"] = responsible.fullName
         if command.planId:
             plan = self.registryRepository.updatePlan(
                 tenantId, uuid.UUID(command.planId), payload, now
@@ -638,6 +681,24 @@ class SavePmPlanUseCase(RegistryUseCaseBase):
             after={"discipline": plan.discipline, "title": plan.title},
         )
         return pmPlanDto(plan, now.date())
+
+
+def _resolvePersonnel(useCase: RegistryUseCaseBase, tenantId: uuid.UUID, raw: str, field: str):  # noqa: ANN202
+    """The پرسنل نت record behind an id, or None for a blank id."""
+    value = str(raw or "").strip()
+    if not value:
+        return None
+    try:
+        personnelId = uuid.UUID(value)
+    except ValueError as error:
+        raise ValidationFailedError(
+            "Unknown maintenance person.", fieldErrors={field: "invalid"}
+        ) from error
+    person = useCase.personnelRepository.getById(tenantId, personnelId)
+    if person is None:
+        raise ValidationFailedError("Unknown maintenance person.", fieldErrors={field: "notFound"})
+    return person
+
 
 
 class DeletePmPlanUseCase(RegistryUseCaseBase):
@@ -667,18 +728,51 @@ class ListPmPlansUseCase(RegistryUseCaseBase):
 class RecordPmExecutionUseCase(RegistryUseCaseBase):
     requiredAction = PERMISSION_REGISTRY_MANAGE
 
+    def validateCommand(self, command: RecordPmExecutionCommand) -> None:
+        for field in ("startTime", "endTime"):
+            value = str(getattr(command, field) or "").strip()
+            if value and not _isClockTime(value):
+                raise ValidationFailedError(
+                    "Time must look like 08:30.", fieldErrors={field: "invalid"}
+                )
+        for row in command.checklistResults:
+            status = str((row or {}).get("status", "")).strip()
+            if status and status not in CHECK_STATUSES:
+                raise ValidationFailedError(
+                    "Checklist status must be done or notDone.",
+                    fieldErrors={"checklistResults": "invalidStatus"},
+                )
+        performedOn = parseDateOrNone(command.performedOn)
+        if command.performedOn and performedOn is None:
+            raise ValidationFailedError(
+                "Execution date is not a valid date.", fieldErrors={"performedOn": "invalid"}
+            )
+
     def perform(self, command: RecordPmExecutionCommand) -> PmExecutionDto:
         tenantId = resolveTenantId("")
         now = self.clock.nowUtc()
+        performer = _resolvePersonnel(
+            self, tenantId, command.performedByPersonnelId, "performedByPersonnelId"
+        )
+        performedByName = command.performedByName.strip() or (performer.fullName if performer else "")
+        durationMinutes = command.durationMinutes
+        startTime = command.startTime.strip()
+        endTime = command.endTime.strip()
+        if not durationMinutes and startTime and endTime:
+            durationMinutes = _minutesBetween(startTime, endTime)
         run = self.registryRepository.recordExecution(
             tenantId,
             uuid.UUID(command.planId),
             {
                 "performedOn": parseDateOrNone(command.performedOn) or now.date(),
-                "performedByName": command.performedByName,
-                "durationMinutes": command.durationMinutes,
+                "performedByName": performedByName,
+                "durationMinutes": durationMinutes,
                 "findings": command.findings,
                 "meterValue": planDecimal(command.meterValue, "meterValue"),
+                "checklistResults": [dict(row) for row in command.checklistResults],
+                "performedByPersonnelId": performer.id if performer else None,
+                "startTime": startTime,
+                "endTime": endTime,
             },
             now,
         )
@@ -690,6 +784,24 @@ class RecordPmExecutionUseCase(RegistryUseCaseBase):
             after={"planId": str(run.planId), "performedOn": run.performedOn.isoformat()},
         )
         return pmExecutionDto(run)
+
+
+def _isClockTime(value: str) -> bool:
+    parts = value.split(":")
+    if len(parts) != 2 or not all(part.isdigit() for part in parts):
+        return False
+    hours, minutes = int(parts[0]), int(parts[1])
+    return 0 <= hours <= 23 and 0 <= minutes <= 59
+
+
+def _minutesBetween(start: str, end: str) -> int:
+    """Minutes from ``start`` to ``end``; an end before the start crosses midnight."""
+    if not (_isClockTime(start) and _isClockTime(end)):
+        return 0
+    startHour, startMinute = (int(part) for part in start.split(":"))
+    endHour, endMinute = (int(part) for part in end.split(":"))
+    delta = (endHour * 60 + endMinute) - (startHour * 60 + startMinute)
+    return delta if delta >= 0 else delta + 24 * 60
 
 
 class SaveBomItemUseCase(RegistryUseCaseBase):

@@ -58,6 +58,10 @@ export interface AppNotification {
   createdAt: string;
   read: boolean;
   actionLabel?: string;
+  /** In-app link (e.g. the device profile of a PM reminder). */
+  actionUrl?: string;
+  /** ISO timestamp used for ordering when createdAt is a display string. */
+  sortKey?: string;
 }
 
 export interface ActivityItem {
@@ -471,6 +475,23 @@ export interface PmPlan {
   nextDueOn: string;
   overdue: boolean;
   active: boolean;
+  /** "interval" = N days after the last run; "monthlyDate" = same Jalali day every N months. */
+  scheduleMode?: PmScheduleMode;
+  /** First due date (and, for monthlyDate, the anchor day). */
+  startOn?: string;
+  /** Jalali day of month of a fixed-date plan (0 for interval plans). */
+  dayOfMonth?: number;
+  /** پرسنل نت id of the person who performs this PM. */
+  responsiblePersonnelId?: string;
+}
+
+export type PmScheduleMode = "interval" | "monthlyDate";
+
+/** One row of the electronic PM form (انجام شد / انجام نشد). */
+export interface PmChecklistResult {
+  item: string;
+  status: "done" | "notDone" | "";
+  note: string;
 }
 
 /**
@@ -480,7 +501,7 @@ export interface PmPlan {
  */
 export interface PmScheduleItem {
   id: string;
-  source: "plan" | "device";
+  source: "plan" | "device" | "execution";
   planId: string;
   deviceId: string;
   deviceCode: string;
@@ -492,6 +513,18 @@ export interface PmScheduleItem {
   periodDays: number;
   dueOn: string;
   overdue: boolean;
+  /** planned | today | overdue | done | undated */
+  status?: string;
+  /** A future repeat of the plan's rule (not the current cycle). */
+  projected?: boolean;
+  scheduleMode?: string;
+  dayOfMonth?: number;
+  /** Execution rows: who did it and the e-form summary. */
+  executionId?: string;
+  performedByName?: string;
+  onTime?: boolean;
+  doneCount?: number;
+  notDoneCount?: number;
 }
 
 export interface PmExecution {
@@ -505,6 +538,12 @@ export interface PmExecution {
   performedByName: string;
   durationMinutes: number;
   findings: string;
+  checklistResults?: PmChecklistResult[];
+  doneCount?: number;
+  notDoneCount?: number;
+  performedByPersonnelId?: string;
+  startTime?: string;
+  endTime?: string;
 }
 
 export interface DeviceBomItem {

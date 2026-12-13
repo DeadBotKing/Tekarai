@@ -59,6 +59,7 @@ export const navigationConfig: NavigationItem[] = [
     children: [
       { id: "maintenanceRegistry", label: "nav.equipment", icon: "cpu", route: "/app/maintenance/equipment", permission: PERMISSIONS.maintenanceDeviceList },
       { id: "maintenanceAssetTree", label: "assets.tree.nav", icon: "layers", route: "/app/maintenance/asset-tree", permission: PERMISSIONS.maintenanceDeviceList },
+      { id: "maintenanceEquipmentCoding", label: "nav.equipment", displayLabel: "کدگذاری تجهیزات", icon: "hash", route: "/app/maintenance/equipment-coding", permission: PERMISSIONS.maintenanceDeviceList },
       { id: "maintenanceLocations", label: "nav.registryLocations", icon: "building", route: "/app/maintenance/locations", permission: PERMISSIONS.maintenanceDeviceList },
       { id: "maintenancePersonnel", label: "nav.registryPersonnel", icon: "users", route: "/app/maintenance/personnel", permission: PERMISSIONS.maintenanceDeviceList },
       { id: "maintenanceWarehouse", label: "nav.warehouse", icon: "layers", route: "/app/maintenance/warehouse", permission: PERMISSIONS.maintenanceInventoryView },

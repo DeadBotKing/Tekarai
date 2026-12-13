@@ -28,8 +28,10 @@ import type {
   PartUsageReport,
   PmExecution,
   PmFrequencyUnit,
+  PmChecklistResult,
   PmPlan,
   PmScheduleItem,
+  PmScheduleMode,
   RepairScope,
   TechnicianStat,
 } from "../../shared/types/domain";
@@ -102,11 +104,15 @@ interface PmPlanDto {
   nextDueOn: string;
   overdue: boolean;
   active: boolean;
+  scheduleMode?: string;
+  startOn?: string;
+  dayOfMonth?: number;
+  responsiblePersonnelId?: string;
 }
 
 interface PmScheduleItemDto {
   id: string;
-  source: "plan" | "device";
+  source: "plan" | "device" | "execution";
   planId: string;
   deviceId: string;
   deviceCode: string;
@@ -118,6 +124,15 @@ interface PmScheduleItemDto {
   periodDays: number;
   dueOn: string;
   overdue: boolean;
+  status?: string;
+  projected?: boolean;
+  scheduleMode?: string;
+  dayOfMonth?: number;
+  executionId?: string;
+  performedByName?: string;
+  onTime?: boolean;
+  doneCount?: number;
+  notDoneCount?: number;
 }
 
 interface PmExecutionDto {
@@ -131,6 +146,12 @@ interface PmExecutionDto {
   performedByName: string;
   durationMinutes: number;
   findings: string;
+  checklistResults?: Array<{ item?: string; status?: string; note?: string }>;
+  doneCount?: number;
+  notDoneCount?: number;
+  performedByPersonnelId?: string;
+  startTime?: string;
+  endTime?: string;
 }
 
 interface BomItemDto {
@@ -387,6 +408,10 @@ export const toPmPlan = (dto: PmPlanDto): PmPlan => ({
   nextDueOn: text(dto.nextDueOn),
   overdue: Boolean(dto.overdue),
   active: Boolean(dto.active),
+  scheduleMode: dto.scheduleMode === "monthlyDate" ? "monthlyDate" : "interval",
+  startOn: text(dto.startOn),
+  dayOfMonth: num(dto.dayOfMonth),
+  responsiblePersonnelId: text(dto.responsiblePersonnelId),
 });
 
 export const toPmScheduleItem = (dto: PmScheduleItemDto): PmScheduleItem => ({
@@ -403,6 +428,15 @@ export const toPmScheduleItem = (dto: PmScheduleItemDto): PmScheduleItem => ({
   periodDays: num(dto.periodDays),
   dueOn: text(dto.dueOn),
   overdue: Boolean(dto.overdue),
+  status: text(dto.status),
+  projected: Boolean(dto.projected),
+  scheduleMode: text(dto.scheduleMode),
+  dayOfMonth: num(dto.dayOfMonth),
+  executionId: text(dto.executionId),
+  performedByName: text(dto.performedByName),
+  onTime: dto.onTime === undefined ? true : Boolean(dto.onTime),
+  doneCount: num(dto.doneCount),
+  notDoneCount: num(dto.notDoneCount),
 });
 
 export const toPmExecution = (dto: PmExecutionDto): PmExecution => ({
@@ -416,6 +450,16 @@ export const toPmExecution = (dto: PmExecutionDto): PmExecution => ({
   performedByName: text(dto.performedByName),
   durationMinutes: num(dto.durationMinutes),
   findings: text(dto.findings),
+  checklistResults: (dto.checklistResults ?? []).map((row) => ({
+    item: text(row.item),
+    status: row.status === "done" || row.status === "notDone" ? row.status : "",
+    note: text(row.note),
+  })),
+  doneCount: num(dto.doneCount),
+  notDoneCount: num(dto.notDoneCount),
+  performedByPersonnelId: text(dto.performedByPersonnelId),
+  startTime: text(dto.startTime),
+  endTime: text(dto.endTime),
 });
 
 export const toBomItem = (dto: BomItemDto): DeviceBomItem => ({
@@ -782,6 +826,9 @@ export interface SavePmPlanInput {
   estimatedMinutes?: number;
   responsibleName?: string;
   active?: boolean;
+  scheduleMode?: PmScheduleMode;
+  startOn?: string;
+  responsiblePersonnelId?: string;
 }
 
 export interface RecordPmExecutionInput {
@@ -789,6 +836,10 @@ export interface RecordPmExecutionInput {
   performedByName?: string;
   durationMinutes?: number;
   findings?: string;
+  checklistResults?: PmChecklistResult[];
+  performedByPersonnelId?: string;
+  startTime?: string;
+  endTime?: string;
 }
 
 export interface SaveBomItemInput {
@@ -922,13 +973,13 @@ export interface RegistryService {
   ) => Promise<DeviceSpecification[]>;
   listPmPlans: (deviceId: string, signal?: AbortSignal) => Promise<PmPlan[]>;
   getPmSchedule: (
-    query?: { fromDate?: string; toDate?: string; discipline?: string },
+    query?: { fromDate?: string; toDate?: string; discipline?: string; include?: string },
     signal?: AbortSignal,
   ) => Promise<PmScheduleItem[]>;
   /** Download the PM schedule as a file (گزارش خروجی) — CSV / Excel / PDF (Phase 28). */
   downloadPmScheduleExport: (
     format: "csv" | "xlsx" | "pdf",
-    query?: { fromDate?: string; toDate?: string; discipline?: string },
+    query?: { fromDate?: string; toDate?: string; discipline?: string; include?: string },
     signal?: AbortSignal,
   ) => Promise<Blob>;
   createPmPlan: (
@@ -1173,6 +1224,7 @@ export const createRegistryService = (api: ApiClient): RegistryService => ({
         fromDate: query.fromDate,
         toDate: query.toDate,
         discipline: query.discipline,
+        include: query.include,
       },
       signal,
     });
@@ -1184,6 +1236,7 @@ export const createRegistryService = (api: ApiClient): RegistryService => ({
         fromDate: query.fromDate,
         toDate: query.toDate,
         discipline: query.discipline,
+        include: query.include,
         export: format,
       },
       signal,
@@ -1201,6 +1254,9 @@ export const createRegistryService = (api: ApiClient): RegistryService => ({
         estimatedMinutes: input.estimatedMinutes ?? 0,
         responsibleName: input.responsibleName ?? "",
         active: input.active ?? true,
+        scheduleMode: input.scheduleMode ?? "interval",
+        startOn: input.startOn ?? "",
+        responsiblePersonnelId: input.responsiblePersonnelId ?? "",
       },
       { signal, retry: 0 },
     );
@@ -1219,6 +1275,9 @@ export const createRegistryService = (api: ApiClient): RegistryService => ({
         estimatedMinutes: input.estimatedMinutes ?? 0,
         responsibleName: input.responsibleName ?? "",
         active: input.active ?? true,
+        scheduleMode: input.scheduleMode ?? "interval",
+        startOn: input.startOn ?? "",
+        responsiblePersonnelId: input.responsiblePersonnelId ?? "",
       },
       { signal, retry: 0 },
     );
@@ -1235,6 +1294,10 @@ export const createRegistryService = (api: ApiClient): RegistryService => ({
         performedByName: input.performedByName ?? "",
         durationMinutes: input.durationMinutes ?? 0,
         findings: input.findings ?? "",
+        checklistResults: input.checklistResults ?? [],
+        performedByPersonnelId: input.performedByPersonnelId ?? "",
+        startTime: input.startTime ?? "",
+        endTime: input.endTime ?? "",
       },
       { signal, retry: 0 },
     );

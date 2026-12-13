@@ -314,3 +314,164 @@
   .pm-cal__event { font-size: 0.58rem; padding: 1px 6px; }
   .pm-cal__legend { display: none; }
 }
+
+/* ---------- executions (done) & projected repeats ---------- */
+
+.pm-cal__event--done {
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.pm-cal__event--done::before { background: var(--success); }
+
+.pm-cal__event--projected {
+  background: transparent;
+  border: 1px dashed var(--info);
+}
+
+.pm-cal__dot--done { background: var(--success); }
+
+.pm-cal__events .pm-cal__event:has(.pm-cal__event-who) {
+  flex-wrap: wrap;
+  row-gap: 0;
+  border-radius: 10px;
+}
+
+.pm-cal__event-code {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  unicode-bidi: isolate;
+}
+
+.pm-cal__event-who {
+  flex-basis: 100%;
+  padding-inline-start: 11px;
+  font-weight: 600;
+  opacity: 0.85;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pm-cal__day-item--done { border-inline-start: 3px solid var(--success); }
+
+/* ---------- electronic PM form (device profile) ---------- */
+
+.pm-form__table { margin-top: var(--space-3); }
+.pm-form__table td:nth-child(3),
+.pm-form__table td:nth-child(4) { text-align: center; width: 72px; }
+.pm-form__table input[type="radio"] { width: 18px; height: 18px; cursor: pointer; accent-color: var(--primary); }
+.pm-form__row--not-done { background: var(--danger-soft); }
+
+.pm-form__note {
+  width: 100%;
+  min-width: 120px;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm, 6px);
+  background: var(--surface-1);
+  color: inherit;
+  font: inherit;
+}
+
+.pm-form__summary { white-space: nowrap; }
+.pm-form__scroll { overflow-x: auto; max-width: 100%; }
+.pm-form__table td:nth-child(5) { min-width: 160px; }
+.pm-form__table tr.pm-form__row--not-done td { background: var(--danger-soft); }
+
+/* PM plans tab: compact plan cards (checklist folded; cards keep their own height) */
+.registry-discipline-grid { align-items: start; }
+.registry-checklist-toggle { margin-top: 4px; font-size: 0.85rem; }
+.registry-checklist-toggle > summary {
+  cursor: pointer;
+  width: fit-content;
+  color: var(--primary, #1f6f5c);
+  font-weight: 600;
+  list-style: none;
+  user-select: none;
+}
+.registry-checklist-toggle > summary::-webkit-details-marker { display: none; }
+.registry-checklist-toggle > summary::before { content: "▸"; display: inline-block; margin-inline-end: 6px; transition: transform 0.15s; }
+html[dir="rtl"] .registry-checklist-toggle > summary::before { content: "◂"; }
+.registry-checklist-toggle[open] > summary::before { transform: rotate(90deg); }
+html[dir="rtl"] .registry-checklist-toggle[open] > summary::before { transform: rotate(-90deg); }
+.registry-checklist-toggle > .registry-checklist {
+  margin: 6px 0 0;
+  padding-inline-start: 22px;
+  list-style-type: persian;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+/* PM plans tab: compact plan cards (checklist folded; cards keep their own height) */
+.registry-discipline-grid { align-items: start; }
+.registry-checklist-toggle { margin-top: 4px; font-size: 0.85rem; }
+.registry-checklist-toggle > summary {
+  cursor: pointer;
+  width: fit-content;
+  color: var(--primary, #1f6f5c);
+  font-weight: 600;
+  list-style: none;
+  user-select: none;
+}
+.registry-checklist-toggle > summary::-webkit-details-marker { display: none; }
+.registry-checklist-toggle > summary::before { content: "▸"; display: inline-block; margin-inline-end: 6px; transition: transform 0.15s; }
+html[dir="rtl"] .registry-checklist-toggle > summary::before { content: "◂"; }
+.registry-checklist-toggle[open] > summary::before { transform: rotate(90deg); }
+html[dir="rtl"] .registry-checklist-toggle[open] > summary::before { transform: rotate(-90deg); }
+.registry-checklist-toggle > .registry-checklist {
+  margin: 6px 0 0;
+  padding-inline-start: 22px;
+  list-style-type: persian;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+/* PM calendar: the month list scrolls inside its card instead of stretching the page */
+.pm-cal__list-scroll {
+  max-height: 440px;
+  overflow: auto;
+  border-radius: 10px;
+}
+.pm-cal__list-scroll thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface-2, #f3f1ea);
+}
+
+/* PM plans tab: compact plan cards (checklist folded; cards keep their own height) */
+.registry-discipline-grid { align-items: start; }
+.registry-checklist-toggle { margin-top: 4px; font-size: 0.85rem; }
+.registry-checklist-toggle > summary {
+  cursor: pointer;
+  width: fit-content;
+  color: var(--primary, #1f6f5c);
+  font-weight: 600;
+  list-style: none;
+  user-select: none;
+}
+.registry-checklist-toggle > summary::-webkit-details-marker { display: none; }
+.registry-checklist-toggle > summary::before { content: "▸"; display: inline-block; margin-inline-end: 6px; transition: transform 0.15s; }
+html[dir="rtl"] .registry-checklist-toggle > summary::before { content: "◂"; }
+.registry-checklist-toggle[open] > summary::before { transform: rotate(90deg); }
+html[dir="rtl"] .registry-checklist-toggle[open] > summary::before { transform: rotate(-90deg); }
+.registry-checklist-toggle > .registry-checklist {
+  margin: 6px 0 0;
+  padding-inline-start: 22px;
+  list-style-type: persian;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+/* PM calendar: the month list scrolls inside its card instead of stretching the page */
+.pm-cal__list-scroll {
+  max-height: 440px;
+  overflow: auto;
+  border-radius: 10px;
+}
+.pm-cal__list-scroll thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface-2, #f3f1ea);
+}

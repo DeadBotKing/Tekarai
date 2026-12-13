@@ -38,6 +38,9 @@ from apps.maintenance.application.services.tenantResolver import (
     parseDateOrToday,
     resolveTenantId,
 )
+from apps.maintenance.application.useCases.equipmentCodingUseCases import (
+    enforceEquipmentCode,
+)
 from apps.maintenance.domain.entities.device import Device
 from apps.maintenance.domain.repositories.maintenanceRepositories import (
     DeviceFilters,
@@ -84,17 +87,24 @@ class DeviceUseCaseBase(UseCase):
 class RegisterDeviceUseCase(DeviceUseCaseBase):
     requiredAction = "maintenance.device.manage"
 
+    def __init__(self, *args, codingRepository=None, **kwargs) -> None:  # noqa: ANN001, ANN002, ANN003
+        # Optional so callers wired before the coding standard keep working;
+        # without it (or with an empty catalogue) codes stay free-form.
+        super().__init__(*args, **kwargs)
+        self.codingRepository = codingRepository
+
     def validateCommand(self, command: RegisterDeviceCommand) -> None:
         pass
 
     def perform(self, command: RegisterDeviceCommand) -> DeviceDto:
         tenantId = resolveTenantId(command.tenantId)
-        existing = self.repository.getByCode(tenantId, command.code.strip())
+        code = enforceEquipmentCode(self.codingRepository, tenantId, command.code)
+        existing = self.repository.getByCode(tenantId, code)
         if existing is not None:
-            raise DuplicateBusinessCodeError(f"A device with code '{command.code}' already exists.")
+            raise DuplicateBusinessCodeError(f"A device with code '{code}' already exists.")
         device = Device.create(
             tenantId=tenantId,
-            code=command.code,
+            code=code,
             name=command.name,
             location=command.location,
             department=MaintenanceDepartment(command.department or DEPARTMENT_GENERAL),

@@ -98,6 +98,13 @@ from apps.maintenance.presentation.api.views.timeCostViews import (
     WorkOrderCostSummaryView,
     WorkOrderLabourEntryView,
 )
+from apps.maintenance.presentation.api.views.equipmentCodingViews import (
+    EquipmentCodeSegmentDetailView,
+    EquipmentCodeSegmentListView,
+    EquipmentCodeSuggestView,
+    EquipmentCodingCatalogueView,
+    EquipmentCodingSeedView,
+)
 from apps.maintenance.presentation.api.views.workCalendarViews import (
     CalendarHolidayDetailView,
     CalendarHolidayView,
@@ -125,6 +132,28 @@ from apps.maintenance.presentation.api.views.workOrderViews import (
 )
 
 urlpatterns = [
+    # -- Equipment coding standard (کدگذاری تجهیزات) -------------------------------
+    path("equipment-coding", EquipmentCodingCatalogueView.as_view(), name="equipmentCoding"),
+    path(
+        "equipment-coding/suggest",
+        EquipmentCodeSuggestView.as_view(),
+        name="equipmentCodeSuggest",
+    ),
+    path(
+        "equipment-coding/seed-defaults",
+        EquipmentCodingSeedView.as_view(),
+        name="equipmentCodingSeed",
+    ),
+    path(
+        "equipment-coding/segments",
+        EquipmentCodeSegmentListView.as_view(),
+        name="equipmentCodeSegments",
+    ),
+    path(
+        "equipment-coding/segments/<uuid:segmentId>",
+        EquipmentCodeSegmentDetailView.as_view(),
+        name="equipmentCodeSegmentDetail",
+    ),
     # Devices — order matters: the static "due-pm" path precedes the uuid capture.
     path("devices", DeviceListView.as_view(), name="deviceList"),
     path("devices/due-pm", DuePmListView.as_view(), name="devicesDuePm"),

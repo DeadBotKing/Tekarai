@@ -234,3 +234,24 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   caret-color: currentColor !important;
   letter-spacing: 1px !important;
 }
+
+/* Equipment coding standard (کدگذاری تجهیزات) */
+.equipment-code-builder { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 12px 14px 10px; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.equipment-code-builder legend { padding: 0 4px; }
+.equipment-code-builder__parts { display: grid; grid-template-columns: 70px minmax(0, 1.4fr) 70px minmax(0, 1.8fr) 80px; gap: 10px; align-items: start; }
+.equipment-code-builder__preview { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; color: var(--text-muted); font-size: 12px; }
+.equipment-code-builder__preview code { padding: 3px 10px; color: var(--text-strong); background: var(--surface-1); border: 1px solid var(--border-strong); border-radius: 6px; font-size: 15px; font-weight: 800; letter-spacing: .06em; }
+.equipment-code-builder__preview small { font-size: 11px; }
+.equipment-code-builder .field__message a { color: var(--primary); font-weight: 700; }
+@media (max-width: 720px) { .equipment-code-builder__parts { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.equipment-coding-format { display: flex; flex-wrap: wrap; gap: 8px; direction: ltr; justify-content: center; margin: 4px 0 2px; }
+.equipment-coding-format__part { display: flex; min-width: 92px; flex-direction: column; align-items: center; gap: 2px; padding: 10px 12px; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.equipment-coding-format__part code { color: var(--primary); font-size: 18px; font-weight: 800; letter-spacing: .08em; }
+.equipment-coding-format__part span { color: var(--text-strong); font-size: 12px; font-weight: 700; direction: rtl; }
+.equipment-coding-format__part small { color: var(--text-muted); font-size: 10px; direction: rtl; }
+.equipment-coding-format__sep { align-self: center; color: var(--text-faint); font-size: 22px; font-weight: 800; }
+.equipment-coding-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 16px; align-items: start; }
+@media (max-width: 960px) { .equipment-coding-grid { grid-template-columns: 1fr; } }
+.equipment-coding-add { display: grid; grid-template-columns: 90px minmax(0, 1fr) auto; gap: 8px; align-items: end; padding: 12px 16px; border-top: 1px solid var(--border); }
+.equipment-coding-add--with-group { grid-template-columns: 90px minmax(0, 1fr) minmax(0, .8fr) auto; }
+.equipment-coding-code { direction: ltr; display: inline-block; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-weight: 800; letter-spacing: .05em; }

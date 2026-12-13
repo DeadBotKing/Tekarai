@@ -10,6 +10,7 @@ from decimal import Decimal
 from django.db.models import Q
 
 from apps.maintenance.domain.entities.assetRegistry import (
+    CHECK_STATUSES,
     DeviceAssignment,
     DeviceBomItem,
     DeviceSpecification,
@@ -22,6 +23,12 @@ from apps.maintenance.domain.services.maintenanceAnalytics import (
     PartUsageReading,
     PmExecutionReading,
     WorkOrderReading,
+)
+from apps.maintenance.domain.services.pmScheduleRules import (
+    SCHEDULE_INTERVAL,
+    SCHEDULE_MONTHLY_DATE,
+    coveredCycle,
+    normaliseScheduleMode,
 )
 from apps.maintenance.infrastructure.models import (
     AssetMovementModel,
@@ -76,6 +83,28 @@ def _triggerColumns(
         else:
             resolved[column] = fallback
     return resolved
+
+
+def _cleanChecklistResults(raw: object) -> list[dict[str, str]]:
+    """Normalise electronic-form rows to ``{"item", "status", "note"}``."""
+    rows: list[dict[str, str]] = []
+    if not isinstance(raw, (list, tuple)):
+        return rows
+    for entry in raw:
+        if not isinstance(entry, dict):
+            continue
+        item = str(entry.get("item", "")).strip()[:300]
+        if not item:
+            continue
+        status = str(entry.get("status", "")).strip()
+        rows.append(
+            {
+                "item": item,
+                "status": status if status in CHECK_STATUSES else "",
+                "note": str(entry.get("note", "")).strip()[:500],
+            }
+        )
+    return rows
 
 
 def _splitLines(value: str) -> tuple[str, ...]:
@@ -462,6 +491,9 @@ class DeviceRegistryRepositoryDjango:
             lastExecutedOn=payload.get("lastExecutedOn") or None,
             active=bool(payload.get("active", True)),
             createdAt=now,
+            scheduleMode=normaliseScheduleMode(str(payload.get("scheduleMode", ""))),
+            startOn=payload.get("startOn") or None,
+            responsiblePersonnelId=payload.get("responsiblePersonnelId") or None,
             **_triggerColumns(payload),
         )
         return self.toPlan(model)
@@ -483,6 +515,17 @@ class DeviceRegistryRepositoryDjango:
         model.estimatedMinutes = asInt(payload.get("estimatedMinutes"), model.estimatedMinutes)
         model.responsibleName = str(payload.get("responsibleName", model.responsibleName))
         model.active = bool(payload.get("active", model.active))
+        if "scheduleMode" in payload:
+            mode = normaliseScheduleMode(str(payload.get("scheduleMode", "")))
+            if mode != model.scheduleMode:
+                # A cycle closed under the other rule says nothing about the
+                # new one; the next date restarts from the last execution.
+                model.lastCycleDueOn = None
+            model.scheduleMode = mode
+        if "startOn" in payload:
+            model.startOn = payload.get("startOn") or None
+        if "responsiblePersonnelId" in payload:
+            model.responsiblePersonnelId = payload.get("responsiblePersonnelId") or None
         for column, value in _triggerColumns(payload, model).items():
             setattr(model, column, value)
         model.updatedAt = now
@@ -534,6 +577,17 @@ class DeviceRegistryRepositoryDjango:
         if meterValue is None and domainPlan.isMeterDriven:
             meterValue = self._currentMeterValue(tenantId, plan.deviceId, plan.metricType)
         onTime = bool(dueOn is None or performedOn <= dueOn)
+        cycleDue = coveredCycle(
+            scheduleMode=SCHEDULE_MONTHLY_DATE if domainPlan.isFixedDate else "",
+            dueOn=dueOn,
+            performedOn=performedOn,
+            frequencyEvery=domainPlan.frequencyEvery,
+            anchorDay=domainPlan.anchorDay,
+        )
+        if domainPlan.isFixedDate and dueOn is not None and performedOn < dueOn:
+            # Done ahead of plan: it still closes the upcoming cycle, unless
+            # it is so early that it really belongs to the previous one.
+            pass
         if domainPlan.isMeterDriven:
             # "On time" for a meter plan means the meter had not yet passed the
             # due value — comparing dates would always report success.
@@ -552,10 +606,22 @@ class DeviceRegistryRepositoryDjango:
             findings=str(payload.get("findings", "")),
             meterValue=meterValue,
             createdAt=now,
+            checklistResults=_cleanChecklistResults(payload.get("checklistResults")),
+            performedByPersonnelId=payload.get("performedByPersonnelId") or None,
+            startTime=str(payload.get("startTime", "") or "")[:5],
+            endTime=str(payload.get("endTime", "") or "")[:5],
         )
-        plan.lastExecutedOn = performedOn
+        # A back-dated entry must not rewind the plan: only a newer execution
+        # moves "last executed" (and the closed cycle) forward.
+        isLatest = plan.lastExecutedOn is None or performedOn >= plan.lastExecutedOn
+        updated = ["updatedAt"]
         plan.updatedAt = now
-        updated = ["lastExecutedOn", "updatedAt"]
+        if isLatest:
+            plan.lastExecutedOn = performedOn
+            updated.append("lastExecutedOn")
+            if domainPlan.isFixedDate and cycleDue is not None:
+                plan.lastCycleDueOn = cycleDue
+                updated.append("lastCycleDueOn")
         if meterValue is not None:
             plan.lastExecutedMeterValue = meterValue
             plan.lastMetricValue = meterValue
@@ -754,6 +820,10 @@ class DeviceRegistryRepositoryDjango:
             lastExecutedMeterValue=model.lastExecutedMeterValue,
             createdAt=model.createdAt,
             updatedAt=model.updatedAt,
+            scheduleMode=model.scheduleMode or SCHEDULE_INTERVAL,
+            startOn=model.startOn,
+            responsiblePersonnelId=model.responsiblePersonnelId,
+            lastCycleDueOn=model.lastCycleDueOn,
         )
 
     @staticmethod
@@ -773,6 +843,12 @@ class DeviceRegistryRepositoryDjango:
             workOrderId=model.workOrderId,
             meterValue=model.meterValue,
             createdAt=model.createdAt,
+            checklistResults=tuple(
+                row for row in (model.checklistResults or []) if isinstance(row, dict)
+            ),
+            performedByPersonnelId=model.performedByPersonnelId,
+            startTime=model.startTime or "",
+            endTime=model.endTime or "",
         )
 
     @staticmethod

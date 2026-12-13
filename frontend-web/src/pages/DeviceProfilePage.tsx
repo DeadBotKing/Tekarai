@@ -1,7 +1,7 @@
 import { metricDetail } from "../shared/components/metricDetails";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import QRCode from "qrcode";
-import { useNavigate, useParams } from "react-router-dom";
+import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { useApiClient } from "../core/api/apiContext";
 import { useLocalization } from "../core/localization/localizationContext";
 import { PERMISSIONS, usePermissions } from "../core/permissions/permissionContext";
@@ -37,8 +37,11 @@ import {
   type MaintenanceDepartment,
   type MaintenanceLocation,
   type MaintenancePersonnel,
+  type PmChecklistResult,
+  type PmExecution,
   type PmFrequencyUnit,
   type PmPlan,
+  type PmScheduleMode,
   type SparePart,
 } from "../shared/types/domain";
 import { Modal, Toast } from "../shared/components/overlays";
@@ -102,7 +105,29 @@ const emptyPlanForm = (): SavePmPlanInput & { checklistText: string } => ({
   estimatedMinutes: 30,
   responsibleName: "",
   active: true,
+  scheduleMode: "monthlyDate",
+  startOn: "",
+  responsiblePersonnelId: "",
 });
+
+const PERSIAN_DIGITS = "۰۱۲۳۴۵۶۷۸۹";
+const faDigits = (value: string | number): string =>
+  String(value).replace(/[0-9]/g, (digit) => PERSIAN_DIGITS[Number(digit)]);
+
+/** "هر ماه روز ۱۰" / "هر ۲ ماه روز ۱۰" / "هر ۳۰ روز" — the plan's rule in words. */
+export const pmRuleText = (
+  plan: Pick<PmPlan, "scheduleMode" | "dayOfMonth" | "frequencyEvery" | "frequencyUnit">,
+  unitLabel: (unit: string) => string,
+): string => {
+  if (plan.scheduleMode === "monthlyDate" && plan.dayOfMonth) {
+    const every = plan.frequencyEvery > 1 ? `هر ${faDigits(plan.frequencyEvery)} ماه` : "هر ماه";
+    return `${every}، روز ${faDigits(plan.dayOfMonth)} ماه`;
+  }
+  return `هر ${faDigits(plan.frequencyEvery)} ${unitLabel(plan.frequencyUnit)} پس از آخرین اجرا`;
+};
+
+const escapeHtml = (value: string): string =>
+  value.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
 
 const formatNumber = (value: number | null, digits = 1): string =>
   value === null || Number.isNaN(value) ? "—" : value.toFixed(digits);
@@ -132,7 +157,11 @@ export function DeviceProfilePage(): JSX.Element {
   const [lifecycleAnalysis, setLifecycleAnalysis] = useState<DeviceLifecycleAnalysis | null>(null);
   const [lifecycleLoading, setLifecycleLoading] = useState(false);
   const [lifecycleFailed, setLifecycleFailed] = useState(false);
-  const [tab, setTab] = useState<TabId>("nameplate");
+  const location = useLocation();
+  const [tab, setTab] = useState<TabId>(() => {
+    const requested = new URLSearchParams(location.search).get("tab");
+    return TABS.some((item) => item.id === requested) ? (requested as TabId) : "nameplate";
+  });
   const [toast, setToast] = useState("");
   const [qrOpen, setQrOpen] = useState(false);
   const qrCanvas = useRef<HTMLCanvasElement | null>(null);
@@ -151,6 +180,11 @@ export function DeviceProfilePage(): JSX.Element {
   const [executionBy, setExecutionBy] = useState("");
   const [executionMinutes, setExecutionMinutes] = useState("30");
   const [executionFindings, setExecutionFindings] = useState("");
+  const [executionPersonId, setExecutionPersonId] = useState("");
+  const [executionStart, setExecutionStart] = useState("");
+  const [executionEnd, setExecutionEnd] = useState("");
+  const [executionChecks, setExecutionChecks] = useState<PmChecklistResult[]>([]);
+  const [viewExecution, setViewExecution] = useState<PmExecution | null>(null);
 
   const [bomOpen, setBomOpen] = useState(false);
   const [bomPartId, setBomPartId] = useState("");
@@ -343,8 +377,11 @@ export function DeviceProfilePage(): JSX.Element {
             estimatedMinutes: plan.estimatedMinutes,
             responsibleName: plan.responsibleName,
             active: plan.active,
+            scheduleMode: plan.scheduleMode ?? "interval",
+            startOn: plan.startOn ?? "",
+            responsiblePersonnelId: plan.responsiblePersonnelId ?? "",
           }
-        : { ...emptyPlanForm(), discipline },
+        : { ...emptyPlanForm(), discipline, startOn: todayIso() },
     );
     setPlanModalOpen(true);
   };
@@ -352,6 +389,10 @@ export function DeviceProfilePage(): JSX.Element {
   const savePlan = async (): Promise<void> => {
     if (!planForm.title.trim()) {
       setToast(t("registry.common.required"));
+      return;
+    }
+    if (planForm.scheduleMode === "monthlyDate" && !planForm.startOn) {
+      setToast("برای برنامهٔ تاریخ ثابت، تاریخ شروع را انتخاب کنید؛ روزِ ماه از همین تاریخ گرفته می‌شود.");
       return;
     }
     const payload: SavePmPlanInput = {
@@ -367,6 +408,9 @@ export function DeviceProfilePage(): JSX.Element {
       estimatedMinutes: Number(planForm.estimatedMinutes) || 0,
       responsibleName: planForm.responsibleName ?? "",
       active: planForm.active ?? true,
+      scheduleMode: planForm.scheduleMode ?? "interval",
+      startOn: planForm.startOn ?? "",
+      responsiblePersonnelId: planForm.responsiblePersonnelId ?? "",
     };
     setSaving(true);
     try {
@@ -393,15 +437,43 @@ export function DeviceProfilePage(): JSX.Element {
     }
   };
 
+  const openExecution = (plan: PmPlan): void => {
+    setExecutionDate(todayIso());
+    setExecutionPersonId(plan.responsiblePersonnelId ?? "");
+    setExecutionBy(plan.responsibleName);
+    setExecutionMinutes(String(plan.estimatedMinutes || 30));
+    setExecutionStart("");
+    setExecutionEnd("");
+    setExecutionFindings("");
+    setExecutionChecks(plan.checklist.map((item) => ({ item, status: "", note: "" })));
+    setExecutePlan(plan);
+  };
+
+  const patchCheck = (index: number, patch: Partial<PmChecklistResult>): void =>
+    setExecutionChecks((rows) => rows.map((row, at) => (at === index ? { ...row, ...patch } : row)));
+
   const submitExecution = async (): Promise<void> => {
     if (!executePlan) return;
+    const unmarked = executionChecks.filter((row) => !row.status).length;
+    if (unmarked > 0) {
+      setToast(`${faDigits(unmarked)} مورد از چک‌لیست علامت نخورده است؛ برای هر مورد «انجام شد» یا «انجام نشد» را بزنید.`);
+      return;
+    }
+    if (!executionPersonId && !executionBy.trim()) {
+      setToast("مجری PM را انتخاب کنید.");
+      return;
+    }
     setSaving(true);
     try {
       await registry.recordPmExecution(executePlan.id, {
         performedOn: executionDate,
         performedByName: executionBy,
-        durationMinutes: Number(executionMinutes) || 0,
+        performedByPersonnelId: executionPersonId,
+        durationMinutes: executionStart && executionEnd ? 0 : Number(executionMinutes) || 0,
         findings: executionFindings,
+        startTime: executionStart,
+        endTime: executionEnd,
+        checklistResults: executionChecks,
       });
       setExecutePlan(null);
       setExecutionFindings("");
@@ -412,6 +484,54 @@ export function DeviceProfilePage(): JSX.Element {
     } finally {
       setSaving(false);
     }
+  };
+
+  /** Printable copy of one e-form, laid out like the paper TE-PM form. */
+  const printExecution = (execution: PmExecution): void => {
+    const plan = profile?.pmPlans.find((item) => item.id === execution.planId);
+    const rows = (execution.checklistResults ?? [])
+      .map(
+        (row, index) =>
+          `<tr><td>${faDigits(index + 1)}</td><td>${escapeHtml(row.item)}</td>` +
+          `<td class="c">${row.status === "done" ? "✔" : ""}</td>` +
+          `<td class="c">${row.status === "notDone" ? "✘" : ""}</td>` +
+          `<td>${escapeHtml(row.note || "")}</td></tr>`,
+      )
+      .join("");
+    const html = `<!doctype html><html lang="fa" dir="rtl"><head><meta charset="utf-8">
+<title>فرم PM ${escapeHtml(device.code)}</title>
+<style>
+body{font-family:Tahoma,Vazirmatn,sans-serif;margin:24px;color:#111;font-size:13px}
+h1{font-size:17px;text-align:center;margin:0 0 12px}
+table{width:100%;border-collapse:collapse;margin-top:10px}
+td,th{border:1px solid #444;padding:6px;vertical-align:top}
+th{background:#eee}.c{text-align:center;width:70px;font-size:16px}
+.meta td{border:1px solid #999}.sign td{height:60px;text-align:center;vertical-align:bottom;font-size:12px}
+</style></head><body>
+<h1>فرم تعمیر و نگهداری پیشگیرانه — ${escapeHtml(device.name)}</h1>
+<table class="meta"><tr>
+<td>کد دستگاه: <b>${escapeHtml(device.code)}</b></td>
+<td>عنوان PM: ${escapeHtml(plan?.title ?? "")}</td>
+<td>تاریخ انجام: ${escapeHtml(formatJalali(execution.performedOn, { style: "short" }))}</td>
+</tr><tr>
+<td>مجری: ${escapeHtml(execution.performedByName || "")}</td>
+<td>ساعت شروع: ${escapeHtml(faDigits(execution.startTime || "—"))} — ساعت پایان: ${escapeHtml(faDigits(execution.endTime || "—"))}</td>
+<td>موعد: ${escapeHtml(execution.dueOn ? formatJalali(execution.dueOn, { style: "short" }) : "—")}</td>
+</tr></table>
+<table><thead><tr><th>#</th><th>شرح فعالیت</th><th>انجام شد</th><th>انجام نشد</th><th>توضیحات</th></tr></thead>
+<tbody>${rows || '<tr><td colspan="5">—</td></tr>'}</tbody></table>
+<table><tr><td>شرح اقدامات / قطعات مصرفی: ${escapeHtml(execution.findings || "")}</td></tr></table>
+<table class="sign"><tr><td>مجری</td><td>سرپرست واحد</td><td>رئیس واحد</td><td>رئیس نگهداری و تعمیرات</td><td>مدیر فنی و مهندسی</td></tr></table>
+<script>window.onload=function(){window.print()}</script>
+</body></html>`;
+    const popup = window.open("", "_blank");
+    if (!popup) {
+      setToast("پنجرهٔ چاپ باز نشد؛ اجازهٔ pop-up را برای سایت بدهید.");
+      return;
+    }
+    popup.document.open();
+    popup.document.write(html);
+    popup.document.close();
   };
 
   const addBomItem = async (): Promise<void> => {
@@ -785,9 +905,8 @@ export function DeviceProfilePage(): JSX.Element {
                         <div className="registry-plan-list__main">
                           <strong>{plan.title}</strong>
                           <span className="muted-cell">
-                            {t("registry.pm.frequencyEvery")} {plan.frequencyEvery}{" "}
-                            {t(`registry.pm.unit.${plan.frequencyUnit}`)}
-                            {plan.responsibleName ? ` — ${plan.responsibleName}` : ""}
+                            {pmRuleText(plan, (unit) => t(`registry.pm.unit.${unit}` as Parameters<typeof t>[0]))}
+                            {plan.responsibleName ? ` — مجری: ${plan.responsibleName}` : ""}
                           </span>
                           <span className="muted-cell">
                             {t("registry.pm.lastExecuted")}:{" "}
@@ -796,14 +915,17 @@ export function DeviceProfilePage(): JSX.Element {
                               : t("registry.common.none")}
                             {plan.nextDueOn
                               ? ` · ${t("registry.pm.nextDue")}: ${formatJalali(plan.nextDueOn, { style: "short" })}`
-                              : ""}
+                              : ` · ${t("registry.pm.nextDue")}: تاریخ شروع تعیین نشده`}
                           </span>
                           {plan.checklist.length > 0 && (
-                            <ul className="registry-checklist">
-                              {plan.checklist.map((item) => (
-                                <li key={item}>{item}</li>
-                              ))}
-                            </ul>
+                            <details className="registry-checklist-toggle">
+                              <summary>چک‌لیست: {faDigits(plan.checklist.length)} مورد</summary>
+                              <ol className="registry-checklist">
+                                {plan.checklist.map((item, index) => (
+                                  <li key={`${index}-${item}`}>{item}</li>
+                                ))}
+                              </ol>
+                            </details>
                           )}
                         </div>
                         <div className="registry-plan-list__side">
@@ -814,12 +936,7 @@ export function DeviceProfilePage(): JSX.Element {
                               variant="ghost"
                               size="sm"
                               icon="check"
-                              onClick={() => {
-                                setExecutionDate(todayIso());
-                                setExecutionBy(plan.responsibleName);
-                                setExecutionMinutes(String(plan.estimatedMinutes || 30));
-                                setExecutePlan(plan);
-                              }}
+                              onClick={() => openExecution(plan)}
                             >
                               {t("registry.pm.execute")}
                             </Button>
@@ -874,7 +991,9 @@ export function DeviceProfilePage(): JSX.Element {
                 <th>{t("registry.pm.performedBy")}</th>
                 <th>{t("registry.pm.durationMinutes")}</th>
                 <th>{t("registry.pm.onTime")}</th>
+                <th>چک‌لیست</th>
                 <th>{t("registry.pm.findings")}</th>
+                <th />
               </tr>
             </thead>
             <tbody>
@@ -889,7 +1008,24 @@ export function DeviceProfilePage(): JSX.Element {
                       {execution.onTime ? t("registry.pm.onTime") : t("registry.pm.late")}
                     </Badge>
                   </td>
+                  <td>
+                    {execution.checklistResults && execution.checklistResults.length > 0 ? (
+                      <span className="pm-form__summary">
+                        <Badge tone="success">انجام شد {faDigits(execution.doneCount ?? 0)}</Badge>{" "}
+                        {(execution.notDoneCount ?? 0) > 0 && (
+                          <Badge tone="danger">انجام نشد {faDigits(execution.notDoneCount ?? 0)}</Badge>
+                        )}
+                      </span>
+                    ) : (
+                      "—"
+                    )}
+                  </td>
                   <td className="muted-cell">{execution.findings || t("registry.common.none")}</td>
+                  <td>
+                    <Button variant="ghost" size="sm" icon="file" onClick={() => setViewExecution(execution)}>
+                      فرم
+                    </Button>
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -1247,7 +1383,7 @@ export function DeviceProfilePage(): JSX.Element {
             <tbody>
               {(ancestry?.children ?? []).map((child) => (
                 <tr key={child.id}>
-                  <td className="plaintext">{child.code}</td>
+                  <td className="plaintext" dir="ltr">{child.code}</td>
                   <td>{child.name}</td>
                   <td>{taxonomyLabel(t, "assets.level.", child.assetLevel)}</td>
                   <td>
@@ -1960,7 +2096,7 @@ export function DeviceProfilePage(): JSX.Element {
     <div className="page">
       <SectionHeader
         eyebrow={t("registry.profile.title")}
-        title={`${device.code} — ${device.name}`}
+        title={`\u2066${device.code}\u2069 — ${device.name}`}
         subtitle={profile.locationPath || device.location}
         actions={
           <div className="cmms-header-actions">
@@ -2082,28 +2218,56 @@ export function DeviceProfilePage(): JSX.Element {
               current: planForm.discipline,
             })}
           />
+          <SelectInput
+            label="نوع زمان‌بندی"
+            value={planForm.scheduleMode ?? "interval"}
+            onChange={(event) =>
+              setPlanForm((form) => ({
+                ...form,
+                scheduleMode: event.target.value as PmScheduleMode,
+                frequencyUnit: event.target.value === "monthlyDate" ? "month" : form.frequencyUnit,
+              }))
+            }
+            options={[
+              { value: "monthlyDate", label: "تاریخ ثابت ماهانه (مثلاً هر ماه روز ۱۰)" },
+              { value: "interval", label: "بازه‌ای (n روز پس از آخرین اجرا)" },
+            ]}
+          />
+          <JalaliDatePicker
+            label={planForm.scheduleMode === "monthlyDate" ? "تاریخ اولین PM (روز ماه از این تاریخ)" : "تاریخ اولین PM"}
+            value={planForm.startOn ?? ""}
+            onChange={(value) => setPlanForm((form) => ({ ...form, startOn: value }))}
+            required={planForm.scheduleMode === "monthlyDate"}
+            hint={
+              planForm.scheduleMode === "monthlyDate"
+                ? "اجرای دیرتر یا زودتر، تاریخ ماه بعد را جابه‌جا نمی‌کند."
+                : "تا اولین «ثبت اجرا»، موعد از همین تاریخ است."
+            }
+          />
           <TextInput
-            label={t("registry.pm.frequencyEvery")}
+            label={planForm.scheduleMode === "monthlyDate" ? "هر چند ماه یک بار" : t("registry.pm.frequencyEvery")}
             type="number"
             value={String(planForm.frequencyEvery)}
             onChange={(event) =>
               setPlanForm((form) => ({ ...form, frequencyEvery: Number(event.target.value) || 1 }))
             }
           />
-          <SelectInput
-            label={t("registry.pm.frequencyUnit")}
-            value={planForm.frequencyUnit}
-            onChange={(event) =>
-              setPlanForm((form) => ({
-                ...form,
-                frequencyUnit: event.target.value as PmFrequencyUnit,
-              }))
-            }
-            options={PM_FREQUENCY_UNITS.map((unit) => ({
-              value: unit,
-              label: t(`registry.pm.unit.${unit}`),
-            }))}
-          />
+          {planForm.scheduleMode !== "monthlyDate" && (
+            <SelectInput
+              label={t("registry.pm.frequencyUnit")}
+              value={planForm.frequencyUnit}
+              onChange={(event) =>
+                setPlanForm((form) => ({
+                  ...form,
+                  frequencyUnit: event.target.value as PmFrequencyUnit,
+                }))
+              }
+              options={PM_FREQUENCY_UNITS.map((unit) => ({
+                value: unit,
+                label: t(`registry.pm.unit.${unit}`),
+              }))}
+            />
+          )}
           <TextInput
             label={t("registry.pm.estimatedMinutes")}
             type="number"
@@ -2115,12 +2279,26 @@ export function DeviceProfilePage(): JSX.Element {
               }))
             }
           />
-          <TextInput
-            label={t("registry.pm.responsible")}
-            value={planForm.responsibleName ?? ""}
-            onChange={(event) =>
-              setPlanForm((form) => ({ ...form, responsibleName: event.target.value }))
-            }
+          <SelectInput
+            label="مجری (پرسنل نت)"
+            value={planForm.responsiblePersonnelId ?? ""}
+            onChange={(event) => {
+              const person = personnel.find((item) => item.id === event.target.value);
+              setPlanForm((form) => ({
+                ...form,
+                responsiblePersonnelId: event.target.value,
+                responsibleName: person ? person.fullName : form.responsiblePersonnelId ? "" : form.responsibleName,
+              }));
+            }}
+            options={[
+              { value: "", label: planForm.responsibleName && !planForm.responsiblePersonnelId ? `— ${planForm.responsibleName} —` : "— انتخاب نشده —" },
+              ...personnel
+                .filter((person) => person.active || person.id === planForm.responsiblePersonnelId)
+                .map((person) => ({
+                  value: person.id,
+                  label: `${person.fullName}${person.personnelCode ? ` (${person.personnelCode})` : ""}`,
+                })),
+            ]}
           />
           <SelectInput
             label={t("registry.pm.active")}
@@ -2141,6 +2319,8 @@ export function DeviceProfilePage(): JSX.Element {
         />
         <TextArea
           label={t("registry.pm.checklist")}
+          hint="هر خط یک مورد بازدید — در فرم اجرا برای هر خط «انجام شد / انجام نشد» زده می‌شود."
+          rows={8}
           value={planForm.checklistText}
           onChange={(event) =>
             setPlanForm((form) => ({ ...form, checklistText: event.target.value }))
@@ -2150,6 +2330,7 @@ export function DeviceProfilePage(): JSX.Element {
 
       <Modal
         open={Boolean(executePlan)}
+        wide
         title={t("registry.pm.executeTitle")}
         description={executePlan?.title}
         onClose={() => setExecutePlan(null)}
@@ -2164,29 +2345,196 @@ export function DeviceProfilePage(): JSX.Element {
           </>
         }
       >
-        <JalaliDatePicker
-          label={t("registry.pm.performedOn")}
-          value={executionDate}
-          onChange={setExecutionDate}
-        />
+        <p className="muted-cell">
+          <bdi dir="ltr">{device.code}</bdi> — {device.name}
+          {executePlan?.nextDueOn ? ` · موعد: ${formatJalali(executePlan.nextDueOn, { style: "short" })}` : ""}
+        </p>
         <div className="form-grid form-grid--compact">
-          <TextInput
-            label={t("registry.pm.performedBy")}
-            value={executionBy}
-            onChange={(event) => setExecutionBy(event.target.value)}
+          <JalaliDatePicker
+            label={t("registry.pm.performedOn")}
+            value={executionDate}
+            onChange={setExecutionDate}
+            required
+          />
+          <SelectInput
+            label="مجری (پرسنل نت)"
+            value={executionPersonId}
+            onChange={(event) => {
+              const person = personnel.find((item) => item.id === event.target.value);
+              setExecutionPersonId(event.target.value);
+              setExecutionBy(person ? person.fullName : "");
+            }}
+            options={[
+              { value: "", label: "— انتخاب کنید —" },
+              ...personnel
+                .filter((person) => person.active || person.id === executionPersonId)
+                .map((person) => ({
+                  value: person.id,
+                  label: `${person.fullName}${person.personnelCode ? ` (${person.personnelCode})` : ""}`,
+                })),
+            ]}
           />
           <TextInput
-            label={t("registry.pm.durationMinutes")}
-            type="number"
-            value={executionMinutes}
-            onChange={(event) => setExecutionMinutes(event.target.value)}
+            label="ساعت شروع"
+            type="time"
+            value={executionStart}
+            onChange={(event) => setExecutionStart(event.target.value)}
           />
+          <TextInput
+            label="ساعت پایان"
+            type="time"
+            value={executionEnd}
+            onChange={(event) => setExecutionEnd(event.target.value)}
+          />
+          {!(executionStart && executionEnd) && (
+            <TextInput
+              label={t("registry.pm.durationMinutes")}
+              type="number"
+              value={executionMinutes}
+              onChange={(event) => setExecutionMinutes(event.target.value)}
+            />
+          )}
         </div>
+        {executionChecks.length > 0 ? (
+          <div className="pm-form__scroll"><table className="data-table pm-form__table">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>شرح فعالیت</th>
+                <th>انجام شد</th>
+                <th>انجام نشد</th>
+                <th>توضیحات</th>
+              </tr>
+            </thead>
+            <tbody>
+              {executionChecks.map((row, index) => (
+                <tr key={`${row.item}-${index}`} className={row.status === "notDone" ? "pm-form__row--not-done" : ""}>
+                  <td>{faDigits(index + 1)}</td>
+                  <td>{row.item}</td>
+                  <td>
+                    <input
+                      type="radio"
+                      name={`pm-check-${index}`}
+                      aria-label={`${row.item} — انجام شد`}
+                      checked={row.status === "done"}
+                      onChange={() => patchCheck(index, { status: "done" })}
+                    />
+                  </td>
+                  <td>
+                    <input
+                      type="radio"
+                      name={`pm-check-${index}`}
+                      aria-label={`${row.item} — انجام نشد`}
+                      checked={row.status === "notDone"}
+                      onChange={() => patchCheck(index, { status: "notDone" })}
+                    />
+                  </td>
+                  <td>
+                    <input
+                      className="pm-form__note"
+                      value={row.note}
+                      aria-label={`${row.item} — توضیحات`}
+                      placeholder={row.status === "notDone" ? "علت انجام نشدن" : ""}
+                      onChange={(event) => patchCheck(index, { note: event.target.value })}
+                    />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table></div>
+        ) : (
+          <p className="muted-cell">این برنامه چک‌لیست ندارد؛ موارد را از «ویرایش» برنامه (هر خط یک مورد) اضافه کنید.</p>
+        )}
+        {executionChecks.length > 0 && (
+          <div className="cmms-header-actions">
+            <Button
+              variant="ghost"
+              size="sm"
+              icon="check"
+              onClick={() => setExecutionChecks((rows) => rows.map((row) => ({ ...row, status: row.status || "done" })))}
+            >
+              بقیه موارد: انجام شد
+            </Button>
+          </div>
+        )}
         <TextArea
-          label={t("registry.pm.findings")}
+          label="شرح اقدامات / قطعات مصرفی / مشاهدات"
           value={executionFindings}
           onChange={(event) => setExecutionFindings(event.target.value)}
         />
+      </Modal>
+
+      <Modal
+        open={Boolean(viewExecution)}
+        wide
+        title="فرم الکترونیکی PM"
+        description={
+          viewExecution
+            ? `\u2066${device.code}\u2069 — ${profile.pmPlans.find((plan) => plan.id === viewExecution.planId)?.title ?? ""}`
+            : ""
+        }
+        onClose={() => setViewExecution(null)}
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setViewExecution(null)}>
+              {t("cmms.common.close")}
+            </Button>
+            <Button variant="primary" icon="download" onClick={() => viewExecution && printExecution(viewExecution)}>
+              چاپ فرم
+            </Button>
+          </>
+        }
+      >
+        {viewExecution && (
+          <>
+            <div className="form-grid form-grid--compact">
+              <span>تاریخ انجام: {formatJalali(viewExecution.performedOn, { style: "short" })}</span>
+              <span>مجری: {viewExecution.performedByName || "—"}</span>
+              <span>
+                ساعت: {viewExecution.startTime ? faDigits(viewExecution.startTime) : "—"} تا{" "}
+                {viewExecution.endTime ? faDigits(viewExecution.endTime) : "—"}
+              </span>
+              <span>مدت: {faDigits(viewExecution.durationMinutes)} دقیقه</span>
+              <span>موعد: {viewExecution.dueOn ? formatJalali(viewExecution.dueOn, { style: "short" }) : "—"}</span>
+              <span>
+                <Badge tone={viewExecution.onTime ? "success" : "warning"}>
+                  {viewExecution.onTime ? t("registry.pm.onTime") : t("registry.pm.late")}
+                </Badge>
+              </span>
+            </div>
+            {(viewExecution.checklistResults ?? []).length > 0 && (
+              <div className="pm-form__scroll"><table className="data-table pm-form__table">
+                <thead>
+                  <tr>
+                    <th>#</th>
+                    <th>شرح فعالیت</th>
+                    <th>نتیجه</th>
+                    <th>توضیحات</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(viewExecution.checklistResults ?? []).map((row, index) => (
+                    <tr key={`${row.item}-${index}`} className={row.status === "notDone" ? "pm-form__row--not-done" : ""}>
+                      <td>{faDigits(index + 1)}</td>
+                      <td>{row.item}</td>
+                      <td>
+                        {row.status === "done" ? (
+                          <Badge tone="success">انجام شد</Badge>
+                        ) : row.status === "notDone" ? (
+                          <Badge tone="danger">انجام نشد</Badge>
+                        ) : (
+                          "—"
+                        )}
+                      </td>
+                      <td className="muted-cell">{row.note || ""}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table></div>
+            )}
+            <p className="muted-cell">{viewExecution.findings || ""}</p>
+          </>
+        )}
       </Modal>
 
       <Modal
@@ -2386,7 +2734,7 @@ export function DeviceProfilePage(): JSX.Element {
         <div className="qr-label-wrap" dir="rtl">
           <div className="qr-label">
             <div className="qr-label__head">
-              <strong>{device.code}</strong>
+              <strong dir="ltr">{device.code}</strong>
               <span>{device.name}</span>
             </div>
             <canvas ref={qrCanvas} className="qr-label__canvas" aria-label={t("registry.qr.title")} />

@@ -11,6 +11,15 @@ import { EquipmentTree } from "../features/maintenance/EquipmentTree";
 import { createMaintenanceService } from "../features/maintenance/maintenanceService";
 import { createRegistryService } from "../features/maintenance/registryService";
 import {
+  EquipmentCodeBuilder,
+  type EquipmentCodeSelection,
+} from "../features/maintenance/EquipmentCodeBuilder";
+import {
+  createDemoEquipmentCodingService,
+  createEquipmentCodingService,
+  type EquipmentCodingCatalogue,
+} from "../features/maintenance/equipmentCodingService";
+import {
   createDemoRegistryService,
   demoRegistryDevices,
   registerDemoDevice,
@@ -91,6 +100,15 @@ export function EquipmentRegistryPage(): JSX.Element {
     [api],
   );
 
+  const coding = useMemo(
+    () =>
+      runtimeConfig.demoMode
+        ? createDemoEquipmentCodingService(() => demoRegistryDevices.map((device) => device.code))
+        : createEquipmentCodingService(api),
+    [api],
+  );
+  const [codingCatalogue, setCodingCatalogue] = useState<EquipmentCodingCatalogue | null>(null);
+
   const [devices, setDevices] = useState<MaintenanceDevice[]>(
     runtimeConfig.demoMode ? demoRegistryDevices : [],
   );
@@ -120,6 +138,8 @@ export function EquipmentRegistryPage(): JSX.Element {
 
   const [formCode, setFormCode] = useState("");
   const [formName, setFormName] = useState("");
+  // The name proposed from the code («فیلینگ ویال»); replaced while untouched.
+  const [autoName, setAutoName] = useState("");
   const [formDepartment, setFormDepartment] = useState<MaintenanceDepartment>("mechanical");
   const [formInterval, setFormInterval] = useState("30");
   const [formCriticality, setFormCriticality] = useState<EquipmentCriticality>("medium");
@@ -159,6 +179,30 @@ export function EquipmentRegistryPage(): JSX.Element {
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  const loadCodingCatalogue = useCallback(async (): Promise<void> => {
+    try {
+      setCodingCatalogue(await coding.getCatalogue());
+    } catch {
+      // Without the catalogue the form falls back to a free-text code.
+      setCodingCatalogue(null);
+    }
+  }, [coding]);
+
+  useEffect(() => {
+    if (createOpen) void loadCodingCatalogue();
+  }, [createOpen, loadCodingCatalogue]);
+
+  const onCodeChange = (code: string, selection: EquipmentCodeSelection): void => {
+    setFormCode(code);
+    const { unit, deviceType } = selection;
+    if (deviceType && unit) {
+      const proposed = `${deviceType.name} ${unit.name}`;
+      if (!formName.trim() || formName === autoName) setFormName(proposed);
+      setAutoName(proposed);
+      if (!formType.trim()) setFormType(deviceType.name);
+    }
+  };
 
   /** «➕ افزودن محل جدید…» from the nameplate form's location picker. */
   const saveQuickLocation = async (input: QuickLocationInput): Promise<string> => {
@@ -203,6 +247,7 @@ export function EquipmentRegistryPage(): JSX.Element {
   const resetForm = (): void => {
     setFormCode("");
     setFormName("");
+    setAutoName("");
     setFormDepartment("mechanical");
     setFormInterval("30");
     setFormCriticality("medium");
@@ -244,7 +289,11 @@ export function EquipmentRegistryPage(): JSX.Element {
 
   const submit = async (): Promise<void> => {
     if (!formCode.trim() || !formName.trim()) {
-      setToast(t("registry.common.required"));
+      setToast(
+        codingCatalogue?.enforced && !formCode.trim()
+          ? "کد تجهیز کامل نیست: ساختمان، واحد، خط، شناسه دستگاه و شمارنده را وارد کنید."
+          : t("registry.common.required"),
+      );
       return;
     }
     const location = locations.find((item) => item.id === formLocationId);
@@ -302,7 +351,7 @@ export function EquipmentRegistryPage(): JSX.Element {
       label: t("registry.column.code"),
       accessor: (row) => row.code,
       sortable: true,
-      render: (row) => <strong>{row.code}</strong>,
+      render: (row) => <strong dir="ltr">{row.code}</strong>,
     },
     { key: "name", label: t("registry.column.name"), accessor: (row) => row.name, sortable: true },
     {
@@ -554,6 +603,7 @@ export function EquipmentRegistryPage(): JSX.Element {
         title={t("registry.createTitle")}
         description={t("registry.createHint")}
         onClose={() => setCreateOpen(false)}
+        wide
         footer={
           <>
             <Button variant="secondary" onClick={() => setCreateOpen(false)}>
@@ -566,11 +616,11 @@ export function EquipmentRegistryPage(): JSX.Element {
         }
       >
         <div className="form-grid form-grid--compact">
-          <TextInput
-            label={t("registry.column.code")}
-            required
+          <EquipmentCodeBuilder
+            service={coding}
+            catalogue={codingCatalogue}
             value={formCode}
-            onChange={(event) => setFormCode(event.target.value)}
+            onChange={onCodeChange}
             autoFocus
           />
           <TextInput

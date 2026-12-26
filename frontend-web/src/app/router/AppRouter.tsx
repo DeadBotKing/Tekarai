@@ -69,6 +69,10 @@ const FleetAnalyticsPage = named(
   () => import("../../pages/FleetAnalyticsPage"),
   "FleetAnalyticsPage",
 );
+const MaintenancePmPlansPage = named(
+  () => import("../../pages/MaintenancePmPlansPage"),
+  "MaintenancePmPlansPage",
+);
 const MaintenancePmCalendarPage = named(
   () => import("../../pages/MaintenancePmCalendarPage"),
   "MaintenancePmCalendarPage",
@@ -157,6 +161,7 @@ export function AppRouter(): JSX.Element {
         <Route path="organization/structure" element={<Navigate to="/app/administration/users" replace />} />
         <Route path="account" element={<AccountPage />} />
         <Route path="maintenance/inspections" element={<MaintenanceInspectionsPage />} />
+        <Route path="maintenance/pm-plans" element={<MaintenancePmPlansPage />} />
         <Route path="maintenance/pm-calendar" element={<MaintenancePmCalendarPage />} />
         <Route path="maintenance/work-calendar" element={<WorkCalendarPage />} />
         <Route path="maintenance/performance-review" element={<PerformanceReviewPage />} />

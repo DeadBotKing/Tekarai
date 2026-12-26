@@ -47,6 +47,7 @@ export const navigationConfig: NavigationItem[] = [
     children: [
       { id: "maintenanceWorkOrders", label: "nav.workOrders", icon: "checkSquare", route: "/app/maintenance/work-orders", permission: PERMISSIONS.maintenanceWorkOrderList },
       { id: "maintenanceInspections", label: "nav.inspections", icon: "checkSquare", route: "/app/maintenance/inspections", permission: PERMISSIONS.maintenanceWorkOrderList },
+      { id: "maintenancePmPlans", label: "nav.pmCalendar", displayLabel: "برنامه‌های PM", icon: "table", route: "/app/maintenance/pm-plans", permission: PERMISSIONS.maintenanceDeviceList , allPermissions: [PERMISSIONS.maintenanceWorkOrderList] },
       { id: "maintenancePmCalendar", label: "nav.pmCalendar", icon: "calendar", route: "/app/maintenance/pm-calendar", permission: PERMISSIONS.maintenanceDeviceList , allPermissions: [PERMISSIONS.maintenanceWorkOrderList] },
       { id: "maintenanceWorkCalendar", label: "calendar.nav", icon: "clock", route: "/app/maintenance/work-calendar", permission: PERMISSIONS.maintenanceDeviceList , allPermissions: [PERMISSIONS.maintenanceWorkOrderList] },
       { id: "maintenanceMeterReadings", label: "nav.meterReadings", icon: "activity", route: "/app/maintenance/meter-readings", permission: PERMISSIONS.maintenanceMeterView , allPermissions: [PERMISSIONS.maintenanceWorkOrderList] },
